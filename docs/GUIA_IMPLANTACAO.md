@@ -729,19 +729,57 @@ for NS in togglemaster-auth togglemaster-flags togglemaster-targeting \
 done
 ```
 
-### 10.7 Aplicar Jobs de inicialização dos bancos (apenas auth, flag, targeting)
+### 10.7 Criar secrets `db-secrets` para os Jobs de init
+
+> **Por que este passo?** Os db-init-jobs precisam da URL do PostgreSQL para conectar e criar as tabelas.
+> O Key Vault CSI Driver só materializa secrets quando um pod com volume CSI está rodando —
+> mas os jobs rodam antes dos deployments. Criamos o secret `db-secrets` diretamente do output do Terraform.
+
+```bash
+cd terraform   # entrar na pasta terraform
+
+DB_AUTH_URL=$(terraform output -raw postgres_auth_connection_string)
+DB_FLAGS_URL=$(terraform output -raw postgres_flags_connection_string)
+DB_TARGETING_URL=$(terraform output -raw postgres_targeting_connection_string)
+
+cd ..   # voltar à raiz
+
+# Criar db-secrets em cada namespace
+kubectl create secret generic db-secrets \
+  --namespace=togglemaster-auth \
+  --from-literal=auth-database-url="$DB_AUTH_URL" \
+  --dry-run=client -o yaml | kubectl apply -f -
+echo "✓ db-secrets: togglemaster-auth"
+
+kubectl create secret generic db-secrets \
+  --namespace=togglemaster-flags \
+  --from-literal=flags-database-url="$DB_FLAGS_URL" \
+  --dry-run=client -o yaml | kubectl apply -f -
+echo "✓ db-secrets: togglemaster-flags"
+
+kubectl create secret generic db-secrets \
+  --namespace=togglemaster-targeting \
+  --from-literal=targeting-database-url="$DB_TARGETING_URL" \
+  --dry-run=client -o yaml | kubectl apply -f -
+echo "✓ db-secrets: togglemaster-targeting"
+```
+
+### 10.8 Aplicar e aguardar Jobs de inicialização dos bancos
 
 ```bash
 for SVC in auth-service flag-service targeting-service; do
   kubectl apply -f k8s/${SVC}/db-init-job.yaml
-  echo "✓ DB Init Job: ${SVC}"
+  echo "✓ DB Init Job aplicado: ${SVC}"
 done
 
-# Aguardar conclusão
+# Aguardar todos completarem (máx 5 minutos)
 for NS in togglemaster-auth togglemaster-flags togglemaster-targeting; do
   kubectl wait job --all --namespace=$NS --for=condition=complete --timeout=300s
   echo "✓ DB init concluído: $NS"
 done
+
+# Verificar (deve mostrar Completed)
+kubectl get jobs -A | grep togglemaster
 ```
 
 ---
