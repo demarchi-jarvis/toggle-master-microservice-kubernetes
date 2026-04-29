@@ -1,144 +1,188 @@
 # Guia de Implantação — ToggleMaster Fase 3
-## Automação e Segurança na Cloud (FIAP Tech Challenge)
+## Automação e Segurança na Cloud · FIAP Tech Challenge
 
-**Autores:** Antonio Eduardo Silveira Demarchi · Leonardo Alves Freitas  
-**Curso:** DevOps e Arquitetura Cloud  
-**Repositório:** https://github.com/freitasleoalves/fiap-tech-challenge-2-v1
+**Repositório:** https://github.com/demarchi-jarvis/toggle-master-microservice-kubernetes  
+**Branch principal:** `master`
 
 ---
 
 ## Índice
 
 1. [Pré-requisitos](#1-pré-requisitos)
-2. [Visão Geral da Arquitetura Fase 3](#2-visão-geral-da-arquitetura-fase-3)
-3. [Fase 0 — Configuração Inicial (Uma Única Vez)](#3-fase-0--configuração-inicial-uma-única-vez)
-4. [Fase 1 — Backend Remoto do Terraform (tfstate)](#4-fase-1--backend-remoto-do-terraform-tfstate)
-5. [Fase 2 — Provisionamento da Infraestrutura (Terraform)](#5-fase-2--provisionamento-da-infraestrutura-terraform)
-6. [Fase 3 — Pós-Provisionamento: Atualizar Placeholders](#6-fase-3--pós-provisionamento-atualizar-placeholders)
-7. [Fase 4 — Configurar GitHub Actions Secrets](#7-fase-4--configurar-github-actions-secrets)
-8. [Fase 5 — Configurar kubectl e Base do Cluster](#8-fase-5--configurar-kubectl-e-base-do-cluster)
-9. [Fase 6 — Aplicar Manifestos Kubernetes de Segurança](#9-fase-6--aplicar-manifestos-kubernetes-de-segurança)
-10. [Fase 7 — Primeiro Deploy: Build + Push + ArgoCD](#10-fase-7--primeiro-deploy-build--push--argocd)
-11. [Fase 8 — Inicialização dos Bancos de Dados](#11-fase-8--inicialização-dos-bancos-de-dados)
-12. [Fase 9 — Validação End-to-End](#12-fase-9--validação-end-to-end)
-13. [Ambiente Local (Docker Compose)](#13-ambiente-local-docker-compose)
-14. [Checklist FIAP Fase 3](#14-checklist-fiap-fase-3)
-15. [Troubleshooting](#15-troubleshooting)
-16. [Estimativa de Custos](#16-estimativa-de-custos)
+2. [Arquitetura e Mapeamento AWS → Azure](#2-arquitetura-e-mapeamento-aws--azure)
+3. [PASSO 0 — Clone e Configuração Local](#3-passo-0--clone-e-configuração-local)
+4. [PASSO 1 — Login Azure e Service Principal](#4-passo-1--login-azure-e-service-principal)
+5. [PASSO 2 — Backend Remoto do Terraform (tfstate)](#5-passo-2--backend-remoto-do-terraform-tfstate)
+6. [PASSO 3 — Provisionamento da Infraestrutura](#6-passo-3--provisionamento-da-infraestrutura)
+7. [PASSO 4 — Configurar GitHub Secrets](#7-passo-4--configurar-github-secrets)
+8. [PASSO 5 — Configurar kubectl no AKS](#8-passo-5--configurar-kubectl-no-aks)
+9. [PASSO 6 — Atualizar Placeholders nos Manifestos](#9-passo-6--atualizar-placeholders-nos-manifestos)
+10. [PASSO 7 — Aplicar Base do Cluster Kubernetes](#10-passo-7--aplicar-base-do-cluster-kubernetes)
+11. [PASSO 8 — Workload Identity (OIDC Federation)](#11-passo-8--workload-identity-oidc-federation)
+12. [PASSO 9 — Primeiro Build e Push das Imagens](#12-passo-9--primeiro-build-e-push-das-imagens)
+13. [PASSO 10 — Deploy via ArgoCD](#13-passo-10--deploy-via-argocd)
+14. [PASSO 11 — Inicialização dos Bancos de Dados](#14-passo-11--inicialização-dos-bancos-de-dados)
+15. [PASSO 12 — Validação End-to-End](#15-passo-12--validação-end-to-end)
+16. [Ambiente Local (Docker Compose)](#16-ambiente-local-docker-compose)
+17. [Demonstração DevSecOps para o Vídeo FIAP](#17-demonstração-devsecops-para-o-vídeo-fiap)
+18. [Troubleshooting](#18-troubleshooting)
+19. [Destruir Infraestrutura](#19-destruir-infraestrutura)
+20. [Estimativa de Custos](#20-estimativa-de-custos)
 
 ---
 
 ## 1. Pré-requisitos
 
-### Ferramentas obrigatórias
+### Ferramentas (instale antes de começar)
 
-| Ferramenta | Versão mínima | Instalação |
+| Ferramenta | Versão mínima | Como instalar |
 |---|---|---|
 | **Terraform** | 1.7.0+ | https://developer.hashicorp.com/terraform/install |
-| **Azure CLI** | 2.50+ | `brew install azure-cli` / https://aka.ms/installazurecliwindows |
-| **kubectl** | 1.28+ | `brew install kubectl` / https://kubernetes.io/docs/tasks/tools/ |
-| **Docker Desktop** | 24.x | https://www.docker.com/products/docker-desktop/ |
+| **Azure CLI** | 2.50+ | `brew install azure-cli` ou https://aka.ms/installazurecli |
+| **kubectl** | 1.28+ | `brew install kubectl` ou https://kubernetes.io/docs/tasks/tools/ |
+| **Docker Desktop** | 24+ | https://www.docker.com/products/docker-desktop/ |
 | **Git** | qualquer | https://git-scm.com/downloads |
-| **k6** | 0.50+ | `brew install k6` / https://k6.io/docs/get-started/installation/ |
-
-### Contas necessárias
-
-- **Conta Azure** com Subscription ativa (Owner ou Contributor no nível da subscription)
-- **Conta GitHub** com acesso ao repositório
+| **jq** | qualquer | `brew install jq` / `apt install jq` |
+| **k6** (opcional) | 0.50+ | `brew install k6` |
 
 ### Verificar instalação
 
 ```bash
-terraform version      # >= 1.7.0
-az version             # >= 2.50
+terraform version   # deve mostrar >= 1.7.0
+az version          # deve mostrar >= 2.50
 kubectl version --client
 docker version
+git --version
+jq --version
 ```
+
+### Contas necessárias
+
+- **Azure** com Subscription ativa (papel Owner ou Contributor na subscription)
+- **GitHub** com acesso ao repositório `demarchi-jarvis/toggle-master-microservice-kubernetes`
 
 ---
 
-## 2. Visão Geral da Arquitetura Fase 3
+## 2. Arquitetura e Mapeamento AWS → Azure
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                   GitHub Actions CI/CD                       │
-│  PR: lint → SAST (gosec/bandit) → SCA (trivy) → BLOCK       │
-│  Push main: docker build → trivy image → push ACR → gitops  │
-│  Terraform: fmt → validate → tfsec → plan → apply           │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ atualiza gitops/manifests/ (tag SHA)
+┌──────────────────────────────────────────────────────────────┐
+│                    GitHub Actions CI/CD                        │
+│  Push master: build → lint → SAST/SCA → docker+scan → push   │
+│               → update gitops tag (Job 5)                      │
+│  terraform.yml: fmt → validate → tfsec → plan/apply           │
+└──────────────────────────┬───────────────────────────────────┘
+                           │ git push (tag SHA atualizada)
                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│              ArgoCD (namespace: argocd)                      │
-│  Monitor: gitops/manifests/ a cada 3 minutos                 │
-│  Auto-sync: prune=true, selfHeal=true                        │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ kubectl apply
+┌──────────────────────────────────────────────────────────────┐
+│           ArgoCD (namespace argocd, no AKS)                   │
+│  Monitora: gitops/manifests/ (poll a cada 3 min)              │
+│  Auto-sync: prune=true, selfHeal=true, retry limit=3          │
+│  5 Applications: auth · flag · targeting · evaluation · analytics │
+└──────────────────────────┬───────────────────────────────────┘
+                           │ kubectl apply automático
                            ▼
-┌─────────────────────────────────────────────────────────────┐
-│                    AKS (5 namespaces)                        │
-│  Workload Identity → Key Vault CSI Driver                    │
-│  NetworkPolicies (Calico) — Menor Privilégio                 │
-│  HPA: evaluation + analytics (min=2, max=10, CPU 70%)        │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-       ┌───────────────────┼──────────────────────┐
-       ▼                   ▼                      ▼
-Azure Key Vault    3x PostgreSQL Flexible   Service Bus Standard
-(todos secrets)   + Redis SSL              + Cosmos DB Table API
+┌──────────────────────────────────────────────────────────────┐
+│              AKS (5 namespaces togglemaster-*)                 │
+│  Workload Identity + OIDC → Key Vault CSI Driver              │
+│  NetworkPolicies Calico (menor privilégio por namespace)       │
+│  HPA: evaluation + analytics (min=2, max=10, CPU 70%)         │
+└─────────────┬───────────────────┬────────────────────────────┘
+              ▼                   ▼
+   Azure Key Vault          3x PostgreSQL Flexible
+   (todos os secrets)       Redis SSL (porta 6380)
+   Managed Identities       Service Bus Standard
+                            Cosmos DB Table API
 ```
 
-### Mapeamento AWS → Azure (requisitos FIAP)
+### Equivalência FIAP (AWS) → Projeto (Azure)
 
-| Requisito FIAP (AWS) | ToggleMaster (Azure) |
+| Requisito FIAP | Implementação Azure |
 |---|---|
-| VPC + Subnets + Internet Gateway | VNet + Subnets + NSGs |
-| EKS | AKS (Workload Identity + OIDC) |
-| 3x RDS PostgreSQL | 3x Azure PostgreSQL Flexible Server |
-| ElastiCache Redis | Azure Cache for Redis (SSL) |
-| DynamoDB (analytics) | Cosmos DB Table API |
-| SQS | Azure Service Bus Standard |
-| ECR (5 repositórios) | Azure Container Registry Standard |
-| S3 backend + DynamoDB lock | Azure Storage Blob backend |
-| IAM Roles (passwordless) | Managed Identities (User Assigned) |
-| AWS Secrets Manager | Azure Key Vault |
-| CloudWatch/X-Ray | Application Insights + Log Analytics |
+| VPC + Subnets + IGW + Route Tables | VNet `10.0.0.0/16` + 2 Subnets + 2 NSGs |
+| EKS Cluster + Node Groups | AKS `aks-togglemaster-prod` (Standard_B2s, autoscale 1–4) |
+| 3× RDS PostgreSQL | 3× PostgreSQL Flexible Server v15 (B_Standard_B1ms) |
+| ElastiCache Redis | Azure Cache for Redis (Basic C0, SSL obrigatório) |
+| DynamoDB (analytics) | Cosmos DB Table API (autoscale 400–4000 RU) |
+| SQS | Azure Service Bus Standard (dead-letter, lock 1 min) |
+| ECR (5 repositórios) | ACR Standard `acrtogglemasterprod` (admin desabilitado) |
+| S3 backend + lock | Azure Storage Blob backend |
+| IAM Roles (passwordless) | Managed Identities User-Assigned (5 identidades) |
+| AWS Secrets Manager | Azure Key Vault Standard |
+| CloudWatch / X-Ray | Application Insights + Log Analytics |
 
 ---
 
-## 3. Fase 0 — Configuração Inicial (Uma Única Vez)
+## 3. PASSO 0 — Clone e Configuração Local
 
-### 3.1 Login na Azure
+```bash
+# Clonar o repositório
+git clone git@github.com:demarchi-jarvis/toggle-master-microservice-kubernetes.git
+cd toggle-master-microservice-kubernetes
+
+# Confirmar estrutura esperada
+ls
+# Deve mostrar: .github/ docs/ evaluation-service/ flag-service/ auth-service/
+#               targeting-service/ analytics-service/ terraform/ gitops/ k8s/
+#               docker-compose.yml CLAUDE.md
+
+# Confirmar branch
+git branch
+# * master
+```
+
+---
+
+## 4. PASSO 1 — Login Azure e Service Principal
+
+### 4.1 Login interativo
 
 ```bash
 az login
-az account list --output table
-az account set --subscription "<SEU_SUBSCRIPTION_ID>"
-
-# Confirmar subscription ativa
-az account show --query "{Name:name, ID:id, State:state}"
+# Abrirá o browser para autenticação
 ```
 
-### 3.2 Registrar Resource Providers necessários
+### 4.2 Selecionar a subscription correta
 
 ```bash
-az provider register --namespace Microsoft.ContainerService   # AKS
-az provider register --namespace Microsoft.DBforPostgreSQL    # PostgreSQL Flexible
-az provider register --namespace Microsoft.Cache              # Redis
-az provider register --namespace Microsoft.ServiceBus         # Service Bus
-az provider register --namespace Microsoft.DocumentDB         # Cosmos DB
-az provider register --namespace Microsoft.ContainerRegistry  # ACR
-az provider register --namespace Microsoft.KeyVault           # Key Vault
-az provider register --namespace Microsoft.OperationalInsights # Log Analytics
-az provider register --namespace Microsoft.Insights           # Application Insights
+# Listar subscriptions disponíveis
+az account list --output table
 
-# Verificar (aguardar "Registered" em todos)
-az provider list --query "[?registrationState=='Registered'].namespace" --output table
+# Definir a subscription que será usada
+az account set --subscription "<SEU_SUBSCRIPTION_ID>"
+
+# Confirmar
+az account show --query "{Nome:name, ID:id, Estado:state}" -o table
 ```
 
-### 3.3 Criar Service Principal para GitHub Actions
+### 4.3 Registrar Resource Providers necessários
 
-O Service Principal é usado pelo GitHub Actions para fazer login na Azure e executar os pipelines CI/CD e Terraform.
+Execute uma vez por subscription (pode ser ignorado se já registrado):
+
+```bash
+for ns in \
+  Microsoft.ContainerService \
+  Microsoft.DBforPostgreSQL \
+  Microsoft.Cache \
+  Microsoft.ServiceBus \
+  Microsoft.DocumentDB \
+  Microsoft.ContainerRegistry \
+  Microsoft.KeyVault \
+  Microsoft.OperationalInsights \
+  Microsoft.Insights; do
+  echo "Registrando $ns..."
+  az provider register --namespace $ns
+done
+
+# Aguardar registro (pode levar 1-2 minutos)
+az provider list \
+  --query "[?contains('Microsoft.ContainerService Microsoft.DBforPostgreSQL Microsoft.Cache Microsoft.ServiceBus Microsoft.DocumentDB Microsoft.ContainerRegistry Microsoft.KeyVault Microsoft.OperationalInsights Microsoft.Insights', namespace)].{Namespace:namespace, Estado:registrationState}" \
+  -o table
+```
+
+### 4.4 Criar Service Principal para o GitHub Actions
+
+O SP é a identidade que o GitHub Actions usa para operar na Azure (CI/CD + Terraform).
 
 ```bash
 SUBSCRIPTION_ID=$(az account show --query id -o tsv)
@@ -150,52 +194,50 @@ az ad sp create-for-rbac \
   --sdk-auth
 ```
 
-**Saída esperada (copie e salve como secret `AZURE_CREDENTIALS` no GitHub):**
+**Saída esperada — copie o JSON completo, você vai precisar:**
 ```json
 {
-  "clientId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-  "clientSecret": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "clientId":       "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "clientSecret":   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "subscriptionId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-  "tenantId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-  "activeDirectoryEndpointUrl": "https://login.microsoftonline.com",
-  "resourceManagerEndpointUrl": "https://management.azure.com/",
-  "activeDirectoryGraphResourceId": "https://graph.windows.net/",
-  "sqlManagementEndpointUrl": "https://management.core.windows.net:8443/",
-  "galleryEndpointUrl": "https://gallery.azure.com/",
-  "managementEndpointUrl": "https://management.core.windows.net/"
+  "tenantId":       "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  ...
 }
 ```
 
-> **IMPORTANTE:** Guarde este JSON completo. Ele será usado como secret `AZURE_CREDENTIALS` no GitHub Actions.
-
-### 3.4 Extrair credenciais do Service Principal
+### 4.5 Salvar IDs em variáveis shell (para os próximos passos)
 
 ```bash
-# Guardar em variáveis para uso nos próximos passos
-SP_JSON=$(az ad sp list --display-name "sp-github-togglemaster" --query "[0]" -o json)
-CLIENT_ID=$(echo $SP_JSON | jq -r '.appId')
-TENANT_ID=$(az account show --query tenantId -o tsv)
+export SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+export TENANT_ID=$(az account show --query tenantId -o tsv)
+export CLIENT_ID=$(az ad sp list --display-name "sp-github-togglemaster" --query "[0].appId" -o tsv)
 
-echo "CLIENT_ID:       $CLIENT_ID"
-echo "TENANT_ID:       $TENANT_ID"
 echo "SUBSCRIPTION_ID: $SUBSCRIPTION_ID"
+echo "TENANT_ID:       $TENANT_ID"
+echo "CLIENT_ID:       $CLIENT_ID"
 ```
 
 ---
 
-## 4. Fase 1 — Backend Remoto do Terraform (tfstate)
+## 5. PASSO 2 — Backend Remoto do Terraform (tfstate)
 
-O `terraform.tfstate` não pode ficar local. Usamos Azure Storage Blob como backend remoto (equivalente ao S3 + DynamoDB lock da AWS).
+O `terraform.tfstate` não pode ficar local. Usamos Azure Storage Blob (equivalente ao S3 backend da AWS).
 
-### 4.1 Criar Storage Account para o estado
+> **Execute este passo uma única vez.** Se o Storage Account já existir, pule para o 5.4.
+
+### 5.1 Criar Resource Group para o estado
 
 ```bash
-# Resource Group exclusivo para o estado do Terraform
 az group create \
   --name rg-tfstate-togglemaster \
   --location eastus
+```
 
-# Storage Account (nome deve ser globalmente único, sem hífens, 3-24 chars)
+### 5.2 Criar Storage Account
+
+> O nome precisa ser globalmente único, 3–24 caracteres, apenas letras minúsculas e números.
+
+```bash
 az storage account create \
   --name satfstatetogglemaster \
   --resource-group rg-tfstate-togglemaster \
@@ -203,7 +245,17 @@ az storage account create \
   --encryption-services blob \
   --allow-blob-public-access false
 
-# Container para o tfstate
+# Verificar criação
+az storage account show \
+  --name satfstatetogglemaster \
+  --resource-group rg-tfstate-togglemaster \
+  --query provisioningState -o tsv
+# Saída esperada: Succeeded
+```
+
+### 5.3 Criar container para o tfstate
+
+```bash
 az storage container create \
   --name tfstate \
   --account-name satfstatetogglemaster
@@ -212,14 +264,19 @@ az storage container create \
 az storage container list \
   --account-name satfstatetogglemaster \
   --output table
+# Deve mostrar: tfstate   False   available
 ```
 
-### 4.2 Verificar backend.tf
+### 5.4 Verificar backend.tf (já configurado no repositório)
 
-O arquivo `terraform/backend.tf` já está configurado:
+```bash
+cat terraform/backend.tf
+```
 
+Deve conter:
 ```hcl
 terraform {
+  required_version = ">= 1.7.0"
   backend "azurerm" {
     resource_group_name  = "rg-tfstate-togglemaster"
     storage_account_name = "satfstatetogglemaster"
@@ -229,401 +286,435 @@ terraform {
 }
 ```
 
-> **Nota:** Se preferir um nome diferente para o Storage Account, atualize `storage_account_name` em `terraform/backend.tf` para corresponder ao nome criado.
+> Se usou um nome diferente para o Storage Account, edite `storage_account_name` no `backend.tf`.
 
 ---
 
-## 5. Fase 2 — Provisionamento da Infraestrutura (Terraform)
+## 6. PASSO 3 — Provisionamento da Infraestrutura
 
-### 5.1 Definir variáveis sensíveis
+### 6.1 Criar arquivo de variáveis sensíveis
 
-Crie o arquivo `terraform/terraform.tfvars` (nunca commitado — já está no `.gitignore`):
+> **ATENÇÃO:** o arquivo `terraform.tfvars` está no `.gitignore` e NUNCA deve ser commitado.
 
 ```bash
-cat > terraform/terraform.tfvars << 'EOF'
-subscription_id         = "<SEU_SUBSCRIPTION_ID>"
-postgres_admin_password = "<SENHA_FORTE_MINIMO_8_CHARS>"
-master_key              = "<MASTER_KEY_SEGURA>"
+cat > terraform/terraform.tfvars << EOF
+subscription_id         = "${SUBSCRIPTION_ID}"
+postgres_admin_password = "ToggleMaster@2026!"
+master_key              = "master-key-prod-$(openssl rand -hex 8)"
 service_api_key         = "tm_key_service_internal_dev"
-github_repo_url         = "https://github.com/freitasleoalves/fiap-tech-challenge-2-v1"
+github_repo_url         = "https://github.com/demarchi-jarvis/toggle-master-microservice-kubernetes"
 EOF
+
+echo "Arquivo terraform/terraform.tfvars criado:"
+cat terraform/terraform.tfvars
 ```
 
-**Requisitos de senha do PostgreSQL:**
+**Regras da senha do PostgreSQL:**
 - Mínimo 8 caracteres
-- Deve conter letras maiúsculas, minúsculas, números e um símbolo especial
+- Ao menos 1 maiúscula, 1 minúscula, 1 número, 1 símbolo
 
-### 5.2 Inicializar o Terraform
+### 6.2 Inicializar o Terraform
 
 ```bash
 cd terraform
-
-# Inicializa o backend remoto e baixa os providers
 terraform init
 
-# Saída esperada:
+# Saída esperada (trecho):
 # Terraform has been successfully initialized!
 # Backend "azurerm" initialized.
+# Using previously-installed hashicorp/azurerm v3.x.x
 ```
 
-### 5.3 Validar formatação e configuração
+### 6.3 Formatar e validar
 
 ```bash
-# Formatar todos os arquivos
 terraform fmt -recursive
-
-# Validar sintaxe
 terraform validate
-# Output: Success! The configuration is valid.
+# Saída esperada: Success! The configuration is valid.
 ```
 
-### 5.4 Revisar o plano de execução
+### 6.4 Revisar o plano de execução
 
 ```bash
-terraform plan -out=tfplan
+terraform plan -out=tfplan 2>&1 | tee /tmp/tfplan.log
 
-# O plan deve mostrar ~40-50 recursos a criar
-# Revise os recursos principais:
+# Resumo esperado ao final do plan (~55-65 recursos):
+# Plan: 55 to add, 0 to change, 0 to destroy.
+#
+# Recursos principais que serão criados:
 # + azurerm_resource_group.main
 # + module.networking.azurerm_virtual_network.main
+# + module.networking.azurerm_subnet.aks
+# + module.networking.azurerm_subnet.private_endpoints
+# + module.networking.azurerm_network_security_group.aks
+# + module.networking.azurerm_network_security_group.private_endpoints
 # + module.security.azurerm_key_vault.main
+# + module.security.azurerm_user_assigned_identity.services["auth"]
+# + module.security.azurerm_user_assigned_identity.services["flags"]
+# + module.security.azurerm_user_assigned_identity.services["targeting"]
+# + module.security.azurerm_user_assigned_identity.services["evaluation"]
+# + module.security.azurerm_user_assigned_identity.services["analytics"]
+# + module.monitoring.azurerm_log_analytics_workspace.main
+# + module.monitoring.azurerm_application_insights.main
+# + module.registry.azurerm_container_registry.main
 # + module.aks.azurerm_kubernetes_cluster.main
 # + module.database.azurerm_postgresql_flexible_server.instances["auth"]
 # + module.database.azurerm_postgresql_flexible_server.instances["flags"]
 # + module.database.azurerm_postgresql_flexible_server.instances["targeting"]
 # + module.messaging.azurerm_redis_cache.main
 # + module.messaging.azurerm_servicebus_namespace.main
+# + module.messaging.azurerm_servicebus_queue.main
 # + module.messaging.azurerm_cosmosdb_account.main
-# + module.registry.azurerm_container_registry.main
-# + module.monitoring.azurerm_log_analytics_workspace.main
 # + module.gitops.helm_release.argocd
 ```
 
-### 5.5 Aplicar a infraestrutura
+### 6.5 Aplicar a infraestrutura
 
-> **Tempo estimado:** 25-40 minutos (AKS ~15min, PostgreSQL ~10min, Cosmos DB ~5min)
+> **Tempo estimado:** 25–40 minutos  
+> AKS: ~15 min · PostgreSQL (3×): ~10 min · Cosmos DB: ~5 min · Redis: ~10 min
 
 ```bash
 terraform apply tfplan
+# Digite "yes" quando solicitado (ou use -auto-approve para automação)
 ```
 
-Ou diretamente com variáveis (sem tfvars):
-```bash
-terraform apply \
-  -var="subscription_id=$(az account show --query id -o tsv)" \
-  -var="postgres_admin_password=<SENHA>" \
-  -var="master_key=<MASTER_KEY>" \
-  -var="service_api_key=tm_key_service_internal_dev" \
-  -var="github_repo_url=https://github.com/freitasleoalves/fiap-tech-challenge-2-v1"
-```
+### 6.6 Salvar outputs em variáveis de ambiente
 
-### 5.6 Salvar outputs do Terraform
+Execute este bloco **após o `terraform apply` completar com sucesso**:
 
 ```bash
-# Exibir todos os outputs (incluindo sensitive)
+# Ainda dentro de terraform/
+export KV_URI=$(terraform output -raw key_vault_uri)
+export KV_NAME=$(echo $KV_URI | sed 's|https://||' | cut -d'.' -f1)
+export ACR_LOGIN_SERVER=$(terraform output -raw acr_login_server)
+export AKS_NAME=$(terraform output -raw aks_kube_config_command | grep -oP '(?<=--name )[^ ]+')
+export APPINSIGHTS_CONN=$(terraform output -raw application_insights_connection_string)
+
+echo "Key Vault:   $KV_NAME"
+echo "ACR:         $ACR_LOGIN_SERVER"
+echo "AKS:         $AKS_NAME"
+
+# Salvar outputs completos em arquivo para referência
 terraform output -json > /tmp/tf_outputs.json
-
-# Extrair valores individuais
-KEY_VAULT_NAME=$(terraform output -raw key_vault_uri | cut -d'/' -f3 | cut -d'.' -f1)
-ACR_LOGIN_SERVER=$(terraform output -raw acr_login_server)
-CLUSTER_NAME=$(terraform output -raw aks_kube_config_command | awk '{print $NF}')
-
-echo "Key Vault:  $KEY_VAULT_NAME"
-echo "ACR:        $ACR_LOGIN_SERVER"
-echo "AKS:        $CLUSTER_NAME"
-
-# Connection strings (sensitive)
-terraform output -raw postgres_auth_connection_string
-terraform output -raw postgres_flags_connection_string
-terraform output -raw postgres_targeting_connection_string
-terraform output -raw redis_connection_string
-terraform output -raw servicebus_connection_string
-terraform output -raw cosmosdb_connection_string
-terraform output -raw application_insights_connection_string
+echo "Outputs salvos em /tmp/tf_outputs.json"
 ```
 
-### 5.7 Verificar recursos criados no portal Azure
+### 6.7 Verificar recursos criados
 
 ```bash
-# Resource Group principal
-az group show --name rg-togglemaster-prod
-
-# Todos os recursos do projeto
 az resource list \
   --resource-group rg-togglemaster-prod \
-  --output table
+  --query "[].{Nome:name, Tipo:type}" \
+  -o table
+
+# Deve listar ~15-20 recursos incluindo:
+# aks-togglemaster-prod       Microsoft.ContainerService/managedClusters
+# acrtogglemasterprod         Microsoft.ContainerRegistry/registries
+# kv-togglemaster-prod        Microsoft.KeyVault/vaults
+# postgres-togglemaster-prod-auth    Microsoft.DBforPostgreSQL/flexibleServers
+# postgres-togglemaster-prod-flags   Microsoft.DBforPostgreSQL/flexibleServers
+# ...
 ```
 
 ---
 
-## 6. Fase 3 — Pós-Provisionamento: Atualizar Placeholders
+## 7. PASSO 4 — Configurar GitHub Secrets
 
-Os manifestos Kubernetes têm placeholders (`REPLACE_WITH_*`) que precisam ser preenchidos com os valores reais do Terraform.
+No repositório GitHub, acesse:  
+**Settings → Secrets and variables → Actions → New repository secret**
 
-### 6.1 Obter valores necessários
-
-```bash
-cd terraform
-
-# Tenant ID
-TENANT_ID=$(az account show --query tenantId -o tsv)
-
-# Key Vault Name (extraído da URI)
-KV_URI=$(terraform output -raw key_vault_uri)
-KV_NAME=$(echo $KV_URI | sed 's|https://||' | cut -d'.' -f1)
-
-# Client IDs das Managed Identities (uma por namespace)
-MI_AUTH=$(terraform output -json | jq -r '.["module.security.identity_client_ids"].value.auth // empty' 2>/dev/null || \
-  az identity show --name "id-togglemaster-prod-auth" \
-    --resource-group rg-togglemaster-prod \
-    --query clientId -o tsv)
-
-MI_FLAGS=$(az identity show --name "id-togglemaster-prod-flags" \
-  --resource-group rg-togglemaster-prod \
-  --query clientId -o tsv)
-
-MI_TARGETING=$(az identity show --name "id-togglemaster-prod-targeting" \
-  --resource-group rg-togglemaster-prod \
-  --query clientId -o tsv)
-
-MI_EVALUATION=$(az identity show --name "id-togglemaster-prod-evaluation" \
-  --resource-group rg-togglemaster-prod \
-  --query clientId -o tsv)
-
-MI_ANALYTICS=$(az identity show --name "id-togglemaster-prod-analytics" \
-  --resource-group rg-togglemaster-prod \
-  --query clientId -o tsv)
-
-echo "=== Valores para os placeholders ==="
-echo "TENANT_ID:         $TENANT_ID"
-echo "KV_NAME:           $KV_NAME"
-echo "MI_AUTH:           $MI_AUTH"
-echo "MI_FLAGS:          $MI_FLAGS"
-echo "MI_TARGETING:      $MI_TARGETING"
-echo "MI_EVALUATION:     $MI_EVALUATION"
-echo "MI_ANALYTICS:      $MI_ANALYTICS"
-```
-
-### 6.2 Substituir placeholders automaticamente
-
-Execute este script a partir da raiz do projeto:
+Crie os seguintes secrets:
 
 ```bash
-cd /caminho/para/toggle-master-microservice-kubernetes
-
-# Substituir em todos os SecretProviderClass
-for SVC in auth flag targeting evaluation analytics; do
-  # Determinar namespace e arquivo
-  case $SVC in
-    auth)       NS="auth"; MI=$MI_AUTH ;;
-    flag)       NS="flags"; MI=$MI_FLAGS ;;
-    targeting)  NS="targeting"; MI=$MI_TARGETING ;;
-    evaluation) NS="evaluation"; MI=$MI_EVALUATION ;;
-    analytics)  NS="analytics"; MI=$MI_ANALYTICS ;;
-  esac
-
-  FILE="k8s/${SVC}-service/secret-provider-class.yaml"
-
-  sed -i "s|REPLACE_WITH_${SVC^^}_IDENTITY_CLIENT_ID|${MI}|g" "$FILE"
-  sed -i "s|clientID: \"REPLACE_WITH_.*_IDENTITY_CLIENT_ID\"|clientID: \"${MI}\"|g" "$FILE"
-  sed -i "s|REPLACE_WITH_KEY_VAULT_NAME|${KV_NAME}|g" "$FILE"
-  sed -i "s|REPLACE_WITH_TENANT_ID|${TENANT_ID}|g" "$FILE"
-
-  echo "✓ Atualizado: $FILE"
-done
-
-# Substituir nos manifestos GitOps
-for SVC in auth flag targeting evaluation analytics; do
-  case $SVC in
-    auth)       MI=$MI_AUTH ;;
-    flag)       MI=$MI_FLAGS ;;
-    targeting)  MI=$MI_TARGETING ;;
-    evaluation) MI=$MI_EVALUATION ;;
-    analytics)  MI=$MI_ANALYTICS ;;
-  esac
-
-  FILE="gitops/manifests/${SVC}-service/deployment.yaml"
-  sed -i "s|REPLACE_WITH_MANAGED_IDENTITY_CLIENT_ID|${MI}|g" "$FILE"
-  echo "✓ Atualizado GitOps: $FILE"
-done
-
-# Substituir Application Insights Connection String nos manifestos GitOps
-APPINSIGHTS_CONN=$(cd terraform && terraform output -raw application_insights_connection_string)
-
-for FILE in gitops/manifests/*/deployment.yaml; do
-  # Apenas se o arquivo referenciar AppInsights
-  grep -q "appinsights-connection-string" "$FILE" && echo "Nota: $FILE usa AppInsights via K8s Secret (ok)"
-done
-
+# Gere os valores para copiar no GitHub:
 echo ""
-echo "=== Verificar substituições ==="
-grep -r "REPLACE_WITH" k8s/ gitops/ && echo "ATENÇÃO: ainda existem placeholders!" || echo "✓ Todos os placeholders substituídos"
-```
-
-### 6.3 Criar Secret de monitoramento (Application Insights)
-
-O Application Insights connection string é fornecido como K8s Secret em cada namespace:
-
-```bash
-# Configurar kubectl (ver Fase 5 se ainda não fez)
-$(cd terraform && terraform output -raw aks_kube_config_command)
-
-APPINSIGHTS_CONN=$(cd terraform && terraform output -raw application_insights_connection_string)
-
-# Criar Secret em cada namespace (após criar os namespaces na Fase 5)
-for NS in togglemaster-auth togglemaster-flags togglemaster-targeting togglemaster-evaluation togglemaster-analytics; do
-  kubectl create secret generic monitoring-secrets \
-    --namespace=$NS \
-    --from-literal=appinsights-connection-string="$APPINSIGHTS_CONN" \
-    --dry-run=client -o yaml | kubectl apply -f -
-done
-```
-
----
-
-## 7. Fase 4 — Configurar GitHub Actions Secrets
-
-No repositório GitHub, acesse **Settings → Secrets and variables → Actions** e crie:
-
-### Secrets obrigatórios
-
-```bash
-# Execute na raiz do repositório para gerar os valores corretos
-cd terraform
-
+echo "=== COPIE CADA VALOR ABAIXO PARA O GITHUB SECRETS ==="
 echo ""
-echo "=== Copie cada valor abaixo para o GitHub Secrets ==="
+echo "1. AZURE_CREDENTIALS:"
+echo "   (JSON completo gerado pelo 'az ad sp create-for-rbac' no Passo 1.4)"
 echo ""
-echo "AZURE_CREDENTIALS:"
-echo "  (JSON do Service Principal criado na Fase 0)"
-echo ""
-echo "ARM_SUBSCRIPTION_ID:"
+echo "2. ARM_SUBSCRIPTION_ID:"
 az account show --query id -o tsv
 echo ""
-echo "ARM_CLIENT_ID:"
+echo "3. ARM_CLIENT_ID:"
 az ad sp list --display-name "sp-github-togglemaster" --query "[0].appId" -o tsv
 echo ""
-echo "ARM_TENANT_ID:"
+echo "4. ARM_TENANT_ID:"
 az account show --query tenantId -o tsv
 echo ""
-echo "ARM_CLIENT_SECRET:"
-echo "  (clientSecret do JSON do Service Principal)"
+echo "5. ARM_CLIENT_SECRET:"
+echo "   (campo 'clientSecret' do JSON do Service Principal)"
 echo ""
-echo "POSTGRES_ADMIN_PASSWORD:"
-echo "  (a mesma senha usada no terraform.tfvars)"
+echo "6. POSTGRES_ADMIN_PASSWORD:"
+echo "   (a mesma senha usada no terraform.tfvars)"
 echo ""
-echo "MASTER_KEY:"
-echo "  (a mesma master_key usada no terraform.tfvars)"
+echo "7. MASTER_KEY:"
+grep master_key terraform/terraform.tfvars | cut -d'"' -f2
 echo ""
-echo "SERVICE_API_KEY:"
-echo "  tm_key_service_internal_dev"
+echo "8. SERVICE_API_KEY:"
+echo "   tm_key_service_internal_dev"
 ```
 
-| Secret | Valor | Descrição |
-|---|---|---|
-| `AZURE_CREDENTIALS` | JSON completo do SP | Login Azure no CI |
-| `ARM_SUBSCRIPTION_ID` | `az account show --query id -o tsv` | Terraform auth |
-| `ARM_CLIENT_ID` | clientId do SP JSON | Terraform auth |
-| `ARM_CLIENT_SECRET` | clientSecret do SP JSON | Terraform auth |
-| `ARM_TENANT_ID` | `az account show --query tenantId -o tsv` | Terraform auth |
-| `POSTGRES_ADMIN_PASSWORD` | senha do postgres | Terraform var |
-| `MASTER_KEY` | master key do auth-service | Terraform var |
-| `SERVICE_API_KEY` | `tm_key_service_internal_dev` | Terraform var |
+| Secret | Valor |
+|---|---|
+| `AZURE_CREDENTIALS` | JSON completo do Service Principal (Passo 1.4) |
+| `ARM_SUBSCRIPTION_ID` | ID da subscription |
+| `ARM_CLIENT_ID` | clientId do SP |
+| `ARM_CLIENT_SECRET` | clientSecret do SP |
+| `ARM_TENANT_ID` | ID do tenant |
+| `POSTGRES_ADMIN_PASSWORD` | mesma senha do terraform.tfvars |
+| `MASTER_KEY` | mesma master_key do terraform.tfvars |
+| `SERVICE_API_KEY` | `tm_key_service_internal_dev` |
 
-### Configurar Environment "production" para aprovação manual
+### Criar Environment "production" (para aprovação do Terraform apply)
 
-1. Acesse **Settings → Environments**
-2. Clique em **New environment** → Nome: `production`
-3. Em **Protection rules**, marque **Required reviewers**
-4. Adicione seu usuário como reviewer
-5. Salve
-
-> Isso garante que `terraform apply` na branch `main` só execute após aprovação manual.
+1. **Settings → Environments → New environment**
+2. Nome: `production`
+3. Marcar **Required reviewers** → adicionar seu usuário
+4. Salvar
 
 ---
 
-## 8. Fase 5 — Configurar kubectl e Base do Cluster
-
-### 8.1 Conectar ao AKS
+## 8. PASSO 5 — Configurar kubectl no AKS
 
 ```bash
 # Usar o comando gerado pelo Terraform
 $(cd terraform && terraform output -raw aks_kube_config_command)
+# Equivalente a: az aks get-credentials --resource-group rg-togglemaster-prod --name aks-togglemaster-prod
 
 # Verificar conexão
 kubectl cluster-info
 kubectl get nodes
 
 # Saída esperada:
-# NAME                                STATUS   ROLES    AGE   VERSION
-# aks-default-XXXXX-vmss000000       Ready    <none>   5m    v1.28.x
-# aks-default-XXXXX-vmss000001       Ready    <none>   5m    v1.28.x
+# NAME                                STATUS   ROLES   AGE   VERSION
+# aks-default-12345-vmss000000       Ready    <none>  8m    v1.28.x
+# aks-default-12345-vmss000001       Ready    <none>  8m    v1.28.x
 ```
 
-### 8.2 Instalar NGINX Ingress Controller
+### Instalar NGINX Ingress Controller
 
 ```bash
 kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.9.6/deploy/static/provider/cloud/deploy.yaml
 
-# Aguardar o controller ficar pronto (~3 minutos)
+# Aguardar o controller ficar Ready (~3 minutos)
 kubectl wait --namespace ingress-nginx \
   --for=condition=ready pod \
   --selector=app.kubernetes.io/component=controller \
   --timeout=180s
 
-# Verificar
-kubectl get svc -n ingress-nginx
-# EXTERNAL-IP deve aparecer (IP público do Load Balancer Azure)
+# Verificar — EXTERNAL-IP deve ter um IP público da Azure
+kubectl get svc -n ingress-nginx ingress-nginx-controller
+# NAME                      TYPE           EXTERNAL-IP     PORT(S)
+# ingress-nginx-controller  LoadBalancer   20.x.x.x        80:...  443:...
+
+export INGRESS_IP=$(kubectl get svc -n ingress-nginx ingress-nginx-controller \
+  -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+echo "Ingress IP: $INGRESS_IP"
 ```
 
-### 8.3 Instalar Metrics Server (necessário para HPA)
+### Instalar Metrics Server (necessário para HPA)
 
 ```bash
 kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
 
-# Aguardar
 kubectl wait --namespace kube-system \
   --for=condition=ready pod \
   --selector=k8s-app=metrics-server \
   --timeout=90s
+
+echo "Metrics Server: OK"
 ```
 
-### 8.4 Criar namespaces
+---
+
+## 9. PASSO 6 — Atualizar Placeholders nos Manifestos
+
+Os arquivos `k8s/*/secret-provider-class.yaml` e `gitops/manifests/*/deployment.yaml` contêm placeholders `REPLACE_WITH_*` que precisam ser preenchidos com os valores reais do Terraform.
+
+### 9.1 Obter os Client IDs das Managed Identities
+
+```bash
+cd terraform   # deve estar dentro da pasta terraform
+
+TENANT_ID=$(az account show --query tenantId -o tsv)
+KV_NAME=$(terraform output -raw key_vault_uri | sed 's|https://||' | cut -d'.' -f1)
+
+MI_AUTH=$(az identity show \
+  --name "id-togglemaster-prod-auth" \
+  --resource-group rg-togglemaster-prod \
+  --query clientId -o tsv)
+
+MI_FLAGS=$(az identity show \
+  --name "id-togglemaster-prod-flags" \
+  --resource-group rg-togglemaster-prod \
+  --query clientId -o tsv)
+
+MI_TARGETING=$(az identity show \
+  --name "id-togglemaster-prod-targeting" \
+  --resource-group rg-togglemaster-prod \
+  --query clientId -o tsv)
+
+MI_EVALUATION=$(az identity show \
+  --name "id-togglemaster-prod-evaluation" \
+  --resource-group rg-togglemaster-prod \
+  --query clientId -o tsv)
+
+MI_ANALYTICS=$(az identity show \
+  --name "id-togglemaster-prod-analytics" \
+  --resource-group rg-togglemaster-prod \
+  --query clientId -o tsv)
+
+cd ..   # voltar à raiz do projeto
+
+echo "=== Valores das Managed Identities ==="
+echo "TENANT_ID:    $TENANT_ID"
+echo "KV_NAME:      $KV_NAME"
+echo "MI_AUTH:      $MI_AUTH"
+echo "MI_FLAGS:     $MI_FLAGS"
+echo "MI_TARGETING: $MI_TARGETING"
+echo "MI_EVAL:      $MI_EVALUATION"
+echo "MI_ANALYTICS: $MI_ANALYTICS"
+```
+
+### 9.2 Substituir placeholders nos SecretProviderClass
+
+```bash
+declare -A MI_MAP=(
+  ["auth-service"]="$MI_AUTH"
+  ["flag-service"]="$MI_FLAGS"
+  ["targeting-service"]="$MI_TARGETING"
+  ["evaluation-service"]="$MI_EVALUATION"
+  ["analytics-service"]="$MI_ANALYTICS"
+)
+
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  FILE="k8s/${SVC}/secret-provider-class.yaml"
+
+  # Substituir clientID, keyvaultName e tenantId
+  sed -i "s|clientID: \"REPLACE_WITH_.*_IDENTITY_CLIENT_ID\"|clientID: \"${MI_MAP[$SVC]}\"|g" "$FILE"
+  sed -i "s|REPLACE_WITH_KEY_VAULT_NAME|${KV_NAME}|g" "$FILE"
+  sed -i "s|REPLACE_WITH_TENANT_ID|${TENANT_ID}|g" "$FILE"
+
+  echo "✓ Atualizado: $FILE"
+done
+```
+
+### 9.3 Substituir placeholders nos deployments GitOps
+
+```bash
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  FILE="gitops/manifests/${SVC}/deployment.yaml"
+  sed -i "s|REPLACE_WITH_MANAGED_IDENTITY_CLIENT_ID|${MI_MAP[$SVC]}|g" "$FILE"
+  echo "✓ Atualizado GitOps: $FILE"
+done
+```
+
+### 9.4 Verificar que não sobrou nenhum placeholder
+
+```bash
+REMAINING=$(grep -r "REPLACE_WITH" k8s/ gitops/ 2>/dev/null)
+if [ -z "$REMAINING" ]; then
+  echo "✓ Todos os placeholders substituídos com sucesso"
+else
+  echo "⚠ Ainda existem placeholders:"
+  echo "$REMAINING"
+fi
+```
+
+### 9.5 Commitar as substituições
+
+```bash
+git add k8s/ gitops/manifests/
+git commit -m "config: substitui placeholders com valores reais do terraform"
+git push origin master
+```
+
+---
+
+## 10. PASSO 7 — Aplicar Base do Cluster Kubernetes
+
+### 10.1 Criar namespaces
 
 ```bash
 kubectl apply -f k8s/base/namespaces.yaml
 
 # Verificar
 kubectl get namespaces | grep togglemaster
-# togglemaster-analytics     Active   5s
-# togglemaster-auth          Active   5s
-# togglemaster-evaluation    Active   5s
-# togglemaster-flags         Active   5s
-# togglemaster-targeting     Active   5s
+# togglemaster-analytics     Active
+# togglemaster-auth          Active
+# togglemaster-evaluation    Active
+# togglemaster-flags         Active
+# togglemaster-targeting     Active
 ```
 
-### 8.5 Federar as Managed Identities com o AKS (Workload Identity)
-
-Este passo vincula cada Managed Identity ao ServiceAccount do seu namespace, permitindo acesso passwordless ao Key Vault:
+### 10.2 Aplicar NetworkPolicies (segurança por namespace)
 
 ```bash
-cd terraform
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  kubectl apply -f k8s/${SVC}/network-policy.yaml
+  echo "✓ NetworkPolicy: ${SVC}"
+done
 
-CLUSTER_NAME=$(terraform output -raw aks_kube_config_command | awk '{print $NF}')
+# Verificar
+kubectl get networkpolicies -A | grep togglemaster
+```
+
+### 10.3 Aplicar SecretProviderClasses (Key Vault CSI)
+
+```bash
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  kubectl apply -f k8s/${SVC}/secret-provider-class.yaml
+  echo "✓ SecretProviderClass: ${SVC}"
+done
+
+# Verificar
+kubectl get secretproviderclass -A
+```
+
+### 10.4 Criar secrets de monitoramento (Application Insights)
+
+```bash
+APPINSIGHTS_CONN=$(cd terraform && terraform output -raw application_insights_connection_string)
+
+for NS in togglemaster-auth togglemaster-flags togglemaster-targeting \
+          togglemaster-evaluation togglemaster-analytics; do
+  kubectl create secret generic monitoring-secrets \
+    --namespace=$NS \
+    --from-literal=appinsights-connection-string="$APPINSIGHTS_CONN" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  echo "✓ monitoring-secrets: $NS"
+done
+```
+
+---
+
+## 11. PASSO 8 — Workload Identity (OIDC Federation)
+
+Este passo cria a federação entre cada Managed Identity e o ServiceAccount Kubernetes correspondente, permitindo acesso **passwordless** ao Azure Key Vault.
+
+> **Deve ser executado após o AKS estar provisionado e o kubectl configurado.**
+
+```bash
+# Obter o OIDC Issuer URL do cluster
 OIDC_ISSUER=$(az aks show \
-  --name $CLUSTER_NAME \
+  --name aks-togglemaster-prod \
   --resource-group rg-togglemaster-prod \
   --query oidcIssuerProfile.issuerUrl -o tsv)
 
 echo "OIDC Issuer: $OIDC_ISSUER"
 
 # Criar federação para cada serviço
-for PAIR in "auth:togglemaster-auth:auth-service-sa" \
-            "flags:togglemaster-flags:flag-service-sa" \
-            "targeting:togglemaster-targeting:targeting-service-sa" \
-            "evaluation:togglemaster-evaluation:evaluation-service-sa" \
-            "analytics:togglemaster-analytics:analytics-service-sa"; do
+# Formato: "identity-suffix:namespace:serviceaccount-name"
+declare -a FEDERATIONS=(
+  "auth:togglemaster-auth:auth-service-sa"
+  "flags:togglemaster-flags:flag-service-sa"
+  "targeting:togglemaster-targeting:targeting-service-sa"
+  "evaluation:togglemaster-evaluation:evaluation-service-sa"
+  "analytics:togglemaster-analytics:analytics-service-sa"
+)
 
+for PAIR in "${FEDERATIONS[@]}"; do
   NS_KEY=$(echo $PAIR | cut -d: -f1)
   NAMESPACE=$(echo $PAIR | cut -d: -f2)
   SA_NAME=$(echo $PAIR | cut -d: -f3)
@@ -635,335 +726,273 @@ for PAIR in "auth:togglemaster-auth:auth-service-sa" \
     --resource-group rg-togglemaster-prod \
     --issuer "$OIDC_ISSUER" \
     --subject "system:serviceaccount:${NAMESPACE}:${SA_NAME}" \
-    --audience "api://AzureADTokenExchange"
+    --audience "api://AzureADTokenExchange" \
+    --output none
 
-  echo "✓ Federação criada: $MI_NAME → $NAMESPACE/$SA_NAME"
+  echo "✓ Federação: $MI_NAME → $NAMESPACE/$SA_NAME"
 done
+
+echo "Federações OIDC criadas com sucesso."
 ```
 
 ---
 
-## 9. Fase 6 — Aplicar Manifestos Kubernetes de Segurança
+## 12. PASSO 9 — Primeiro Build e Push das Imagens
 
-### 9.1 Aplicar NetworkPolicies
+O primeiro push precisa ser feito manualmente (o CI/CD automático só roda nos próximos commits).
+
+### 12.1 Dar permissão de AcrPush ao Service Principal
+
+```bash
+ACR_ID=$(az acr show \
+  --name acrtogglemasterprod \
+  --resource-group rg-togglemaster-prod \
+  --query id -o tsv)
+
+az role assignment create \
+  --assignee $CLIENT_ID \
+  --role AcrPush \
+  --scope $ACR_ID
+
+echo "✓ Permissão AcrPush concedida ao Service Principal"
+```
+
+### 12.2 Login no ACR
+
+```bash
+az acr login --name acrtogglemasterprod
+```
+
+### 12.3 Build e push de todos os serviços
+
+```bash
+export ACR_LOGIN_SERVER=$(cd terraform && terraform output -raw acr_login_server)
+echo "ACR: $ACR_LOGIN_SERVER"
+
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  echo ""
+  echo "=== Building $SVC ==="
+  docker buildx build \
+    --platform linux/amd64 \
+    -t ${ACR_LOGIN_SERVER}/${SVC}:latest \
+    -t ${ACR_LOGIN_SERVER}/${SVC}:initial \
+    ./${SVC} \
+    --push
+
+  echo "✓ Push: ${ACR_LOGIN_SERVER}/${SVC}:latest"
+done
+```
+
+### 12.4 Atualizar tags nos manifestos GitOps
 
 ```bash
 for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
-  kubectl apply -f k8s/${SVC}/network-policy.yaml
-  echo "✓ NetworkPolicy: $SVC"
+  FILE="gitops/manifests/${SVC}/deployment.yaml"
+  sed -i "s|image: .*${SVC}:.*|image: ${ACR_LOGIN_SERVER}/${SVC}:initial|g" "$FILE"
+  echo "✓ GitOps: $FILE → initial"
 done
 
-# Verificar
-kubectl get networkpolicies -A | grep togglemaster
+git add gitops/manifests/
+git commit -m "gitops: initial image tags → :initial"
+git push origin master
 ```
 
-### 9.2 Aplicar SecretProviderClasses
+---
 
-```bash
-for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
-  kubectl apply -f k8s/${SVC}/secret-provider-class.yaml
-  echo "✓ SecretProviderClass: $SVC"
-done
+## 13. PASSO 10 — Deploy via ArgoCD
 
-# Verificar
-kubectl get secretproviderclass -A | grep togglemaster
-```
-
-### 9.3 Criar Secrets de monitoramento (Application Insights)
-
-```bash
-APPINSIGHTS_CONN=$(cd terraform && terraform output -raw application_insights_connection_string)
-
-for NS in togglemaster-auth togglemaster-flags togglemaster-targeting togglemaster-evaluation togglemaster-analytics; do
-  kubectl create secret generic monitoring-secrets \
-    --namespace=$NS \
-    --from-literal=appinsights-connection-string="$APPINSIGHTS_CONN" \
-    --dry-run=client -o yaml | kubectl apply -f -
-  echo "✓ monitoring-secrets: $NS"
-done
-```
-
-### 9.4 Instalar ArgoCD Applications
+### 13.1 Aplicar ArgoCD Applications
 
 ```bash
 kubectl apply -f gitops/apps/
 
-# Verificar Applications (pode demorar 1-2 min para sincronizar)
+# Verificar
 kubectl get applications -n argocd
-
-# Acompanhar sincronização
-kubectl -n argocd get app --watch
+# NAME               SYNC STATUS   HEALTH STATUS
+# auth-service       Synced        Healthy
+# flag-service       Synced        Healthy
+# targeting-service  Synced        Healthy
+# evaluation-service Synced        Healthy
+# analytics-service  Synced        Healthy
 ```
 
----
-
-## 10. Fase 7 — Primeiro Deploy: Build + Push + ArgoCD
-
-### 10.1 Login no ACR e push inicial das imagens
+### 13.2 Acompanhar sincronização
 
 ```bash
-ACR=$(cd terraform && terraform output -raw acr_login_server)
-echo "ACR: $ACR"
+# Monitorar em tempo real
+watch kubectl get applications -n argocd
 
-# Login no ACR via Managed Identity (sem senha)
-az acr login --name $(echo $ACR | cut -d'.' -f1)
-
-# Build e push de cada serviço
-for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
-  echo "Building $SVC..."
-  docker buildx build \
-    --platform linux/amd64 \
-    -t $ACR/$SVC:latest \
-    -t $ACR/$SVC:initial \
-    ./$SVC \
-    --push
-
-  echo "✓ Push: $ACR/$SVC:latest"
-done
+# Ver detalhes de um serviço específico
+kubectl describe application auth-service -n argocd
 ```
 
-### 10.2 Atualizar tags nos manifestos GitOps
+### 13.3 Acessar UI do ArgoCD
 
 ```bash
-ACR=$(cd terraform && terraform output -raw acr_login_server)
-TAG="initial"
-
-for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
-  FILE="gitops/manifests/${SVC}/deployment.yaml"
-  sed -i "s|image: .*${SVC}:.*|image: ${ACR}/${SVC}:${TAG}|g" "$FILE"
-  echo "✓ Atualizado: $FILE → $TAG"
-done
-
-# Commitar e fazer push para o repositório
-git add gitops/manifests/
-git commit -m "gitops: initial deploy tag → initial"
-git push
-```
-
-### 10.3 Forçar sincronização do ArgoCD
-
-```bash
-# Acompanhar o sync
-kubectl -n argocd get app -w
-
-# Se quiser forçar sync imediato (sem aguardar os 3 minutos)
-kubectl -n argocd patch app auth-service \
-  -p '{"operation":{"sync":{"syncStrategy":{"hook":{"force":true}}}}}' \
-  --type merge
-```
-
-### 10.4 Acessar UI do ArgoCD
-
-```bash
-# Obter IP do ArgoCD
+# Obter IP externo do ArgoCD
 ARGOCD_IP=$(kubectl get svc -n argocd argocd-server \
   -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 
-echo "ArgoCD UI: https://${ARGOCD_IP}"
-
-# Obter senha inicial do admin
+# Obter senha do admin
 ARGOCD_PASS=$(kubectl -n argocd get secret argocd-initial-admin-secret \
   -o jsonpath="{.data.password}" | base64 -d)
 
+echo ""
+echo "=== ArgoCD UI ==="
+echo "URL:    https://${ARGOCD_IP}"
 echo "Usuário: admin"
-echo "Senha:   $ARGOCD_PASS"
+echo "Senha:   ${ARGOCD_PASS}"
 ```
 
-Acesse `https://<ARGOCD_IP>` no browser. Você deve ver os 5 Applications sincronizando.
+Abra `https://<ARGOCD_IP>` no browser. Você verá os 5 Applications com status **Synced / Healthy**.
 
 ---
 
-## 11. Fase 8 — Inicialização dos Bancos de Dados
+## 14. PASSO 11 — Inicialização dos Bancos de Dados
 
-Os bancos PostgreSQL precisam ter as tabelas criadas. Os K8s Jobs fazem isso automaticamente.
+Os K8s Jobs no diretório `k8s/` inicializam o schema PostgreSQL de cada serviço.
 
-### 11.1 Aplicar manifestos completos de cada serviço
+### 14.1 Aplicar todos os manifestos K8s
 
 ```bash
 for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  echo "Aplicando k8s/${SVC}/..."
   kubectl apply -f k8s/${SVC}/
-  echo "✓ Aplicado: k8s/${SVC}/"
 done
 ```
 
-### 11.2 Aguardar Jobs de init completarem
+### 14.2 Aguardar Jobs de init completarem
 
 ```bash
-# Monitorar jobs de inicialização de banco
 for NS in togglemaster-auth togglemaster-flags togglemaster-targeting; do
-  echo "=== Jobs em $NS ==="
-  kubectl get jobs -n $NS -w &
-done
-
-# Aguardar todos completarem (timeout 5 minutos)
-for NS in togglemaster-auth togglemaster-flags togglemaster-targeting; do
+  echo "Aguardando Jobs em $NS..."
   kubectl wait job \
     --all \
     --namespace=$NS \
     --for=condition=complete \
     --timeout=300s
+  echo "✓ Jobs concluídos em $NS"
 done
-
-echo "✓ Todos os Jobs de init concluídos"
 ```
 
-### 11.3 Verificar pods em execução
+### 14.3 Verificar pods em execução
 
 ```bash
-for NS in togglemaster-auth togglemaster-flags togglemaster-targeting togglemaster-evaluation togglemaster-analytics; do
+for NS in togglemaster-auth togglemaster-flags togglemaster-targeting \
+          togglemaster-evaluation togglemaster-analytics; do
   echo "=== $NS ==="
   kubectl get pods -n $NS
+  # Esperado: 2 pods em Running (1/1 Ready) por namespace (exceto analytics/evaluation: 2/1 pelo HPA)
 done
-
-# Saída esperada: 2 pods Running (1/1 Ready) por namespace
 ```
 
 ---
 
-## 12. Fase 9 — Validação End-to-End
+## 15. PASSO 12 — Validação End-to-End
 
-### 12.1 Obter IP do Ingress
+### 15.1 Obter IP do Ingress
 
 ```bash
-INGRESS_IP=$(kubectl get svc -n ingress-nginx ingress-nginx-controller \
+export INGRESS_IP=$(kubectl get svc -n ingress-nginx ingress-nginx-controller \
   -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
-
-echo "IP do Ingress: $INGRESS_IP"
-BASE="http://${INGRESS_IP}"
+export BASE="http://${INGRESS_IP}"
+echo "Base URL: $BASE"
 ```
 
-### 12.2 Health checks de todos os serviços
+### 15.2 Health check de todos os serviços
 
 ```bash
-for SVC in auth flags targeting evaluate analytics; do
-  RESULT=$(curl -s --max-time 5 "${BASE}/${SVC}/health")
-  STATUS=$(echo $RESULT | jq -r '.status' 2>/dev/null)
-  if [ "$STATUS" = "ok" ]; then
-    echo "✓ ${SVC}: $RESULT"
-  else
-    echo "✗ ${SVC}: $RESULT"
-  fi
+echo "=== Health Checks ==="
+for PATH_SVC in "auth/health" "flags/health" "targeting/health" "evaluate/health" "analytics/health"; do
+  RESP=$(curl -s --max-time 5 "$BASE/$PATH_SVC")
+  echo "$PATH_SVC → $RESP"
 done
-
-# Saída esperada:
-# ✓ auth:      {"status":"ok"}
-# ✓ flags:     {"status":"ok"}
-# ✓ targeting: {"status":"ok"}
-# ✓ evaluate:  {"status":"ok"}
-# ✓ analytics: {"status":"ok"}
+# Esperado: {"status":"ok"} para todos
 ```
 
-### 12.3 Teste E2E completo
+### 15.3 Teste E2E completo (criação → avaliação → analytics)
 
 ```bash
 API_KEY="tm_key_service_internal_dev"
 
-# 1. Criar feature flag
-echo "=== 1. Criando flag ==="
-curl -s -X POST "${BASE}/flags/flags" \
+echo "=== 1. Criando feature flag ==="
+curl -s -X POST "$BASE/flags/flags" \
   -H "Content-Type: application/json" \
-  -H "Authorization: ${API_KEY}" \
-  -d '{"name":"fase3-validation","description":"Validação Fase 3 FIAP","is_enabled":true}' \
-  | jq .
+  -H "Authorization: $API_KEY" \
+  -d '{"name":"fase3-demo","description":"Demo Fase 3 FIAP","is_enabled":true}' | jq .
 
-# 2. Criar regra de targeting (100% dos usuários)
-echo "=== 2. Criando regra de targeting ==="
-curl -s -X POST "${BASE}/targeting/rules" \
+echo "=== 2. Criando regra de targeting (50% dos usuários) ==="
+curl -s -X POST "$BASE/targeting/rules" \
   -H "Content-Type: application/json" \
-  -H "Authorization: ${API_KEY}" \
-  -d '{"flag_name":"fase3-validation","is_enabled":true,"rules":{"type":"PERCENTAGE","value":100}}' \
-  | jq .
+  -H "Authorization: $API_KEY" \
+  -d '{"flag_name":"fase3-demo","is_enabled":true,"rules":{"type":"PERCENTAGE","value":50}}' | jq .
 
-# 3. Avaliar a flag
-echo "=== 3. Avaliando flag ==="
-RESULT=$(curl -s "${BASE}/evaluate/evaluate?user_id=antonio-demarchi&flag_name=fase3-validation")
-echo $RESULT | jq .
-# Esperado: {"flag_name":"fase3-validation","user_id":"antonio-demarchi","result":true}
+echo "=== 3. Avaliando para vários usuários ==="
+for USER in usuario-1 usuario-2 usuario-3 usuario-vip usuario-beta; do
+  RESULT=$(curl -s "$BASE/evaluate/evaluate?user_id=$USER&flag_name=fase3-demo")
+  echo "  $USER → $(echo $RESULT | jq -r '.result')"
+done
+# Resultado é determinístico por SHA1 — ~50% true, ~50% false
 
-# 4. Verificar pipeline assíncrona (aguardar ~5s)
+echo "=== 4. Aguardando evento de analytics (5s) ==="
 sleep 5
-echo "=== 4. Verificando analytics (logs) ==="
-kubectl logs -n togglemaster-analytics \
-  deployment/analytics-service \
-  --tail=5 | grep -E "salvo|Evento"
+kubectl logs -n togglemaster-analytics deployment/analytics-service --tail=10
 
-# 5. Limpar
-echo "=== 5. Limpando recursos de teste ==="
-curl -s -X DELETE "${BASE}/targeting/rules/fase3-validation" \
-  -H "Authorization: ${API_KEY}"
-curl -s -X DELETE "${BASE}/flags/flags/fase3-validation" \
-  -H "Authorization: ${API_KEY}"
-echo "✓ Teste E2E concluído com sucesso"
-```
-
-### 12.4 Verificar HPA
-
-```bash
+echo "=== 5. Verificando HPA ==="
 kubectl get hpa -n togglemaster-evaluation
 kubectl get hpa -n togglemaster-analytics
 
-# Saída esperada:
-# NAME                     TARGETS    MINPODS  MAXPODS  REPLICAS
-# evaluation-service-hpa   <cpu>/70%  2        10       2
-# analytics-service-hpa    <cpu>/70%  2        10       2
+echo "=== 6. Verificando secrets do Key Vault ==="
+kubectl get secretproviderclasspodstatus -n togglemaster-evaluation
+
+echo "=== 7. Limpeza ==="
+curl -s -X DELETE "$BASE/targeting/rules/fase3-demo" -H "Authorization: $API_KEY"
+curl -s -X DELETE "$BASE/flags/flags/fase3-demo" -H "Authorization: $API_KEY"
+echo "✓ Teste E2E concluído"
 ```
 
-### 12.5 Verificar Key Vault Secrets
+### 15.4 Verificar secrets no Key Vault
 
 ```bash
 KV_NAME=$(cd terraform && terraform output -raw key_vault_uri | sed 's|https://||' | cut -d'.' -f1)
 
-az keyvault secret list --vault-name $KV_NAME --output table
-# Deve listar: auth-database-url, flags-database-url, targeting-database-url,
-#              redis-url, servicebus-connection-string, cosmosdb-connection-string,
-#              master-key, service-api-key, postgres-admin-password
-```
-
-### 12.6 Demonstrar DevSecOps — pipeline falhando em vulnerabilidade
-
-Para demonstração do Tech Challenge, insira uma dependência vulnerável temporária:
-
-```bash
-# Inserir dependência com CVE conhecida (apenas para demo — reverter depois)
-echo "boto3==1.9.0  # versão antiga com vulnerabilidades conhecidas" >> analytics-service/requirements.txt
-
-# Criar branch de demo
-git checkout -b demo/security-scan-fail
-git add analytics-service/requirements.txt
-git commit -m "demo: dependência vulnerável para teste do pipeline"
-git push origin demo/security-scan-fail
-
-# Criar PR → pipeline deve FALHAR no job security-scan (Trivy SCA)
-# Reverter depois:
-git revert HEAD
-git push
+az keyvault secret list --vault-name $KV_NAME -o table
+# Deve listar todos os secrets (auth-database-url, redis-url, servicebus-*, etc.)
 ```
 
 ---
 
-## 13. Ambiente Local (Docker Compose)
+## 16. Ambiente Local (Docker Compose)
 
-Para desenvolvimento local **sem precisar de conta Azure**:
+Para desenvolvimento local **sem precisar de conta Azure**.
 
-### 13.1 Subir todos os containers
+### 16.1 Subir todos os containers
 
 ```bash
-cd toggle-master-microservice-kubernetes
 docker compose up -d --build
 
-# Aguardar todos ficarem healthy (~2-3 minutos)
-docker compose ps
+# Acompanhar logs (opcional)
+docker compose logs -f
 ```
 
-### 13.2 Verificar saúde
+### 16.2 Aguardar containers ficarem healthy
+
+```bash
+# Aguardar ~2-3 minutos
+docker compose ps
+# Todos devem estar "healthy" ou "running"
+```
+
+### 16.3 Verificar saúde dos 5 serviços
 
 ```bash
 for PORT in 8001 8002 8003 8004 8005; do
   echo "Porta $PORT: $(curl -s http://localhost:$PORT/health)"
 done
+# Saída esperada: {"status":"ok"} para todos
 ```
 
-### 13.3 Teste E2E local
+### 16.4 Teste E2E local
 
 ```bash
 API_KEY="tm_key_service_internal_dev"
@@ -972,206 +1001,249 @@ API_KEY="tm_key_service_internal_dev"
 curl -s -X POST http://localhost:8002/flags \
   -H "Content-Type: application/json" \
   -H "Authorization: $API_KEY" \
-  -d '{"name":"test-local","description":"Teste local","is_enabled":true}'
+  -d '{"name":"teste-local","description":"Teste Docker Compose","is_enabled":true}' | jq .
 
-# Criar regra
+# Criar regra (100% dos usuários)
 curl -s -X POST http://localhost:8003/rules \
   -H "Content-Type: application/json" \
   -H "Authorization: $API_KEY" \
-  -d '{"flag_name":"test-local","is_enabled":true,"rules":{"type":"PERCENTAGE","value":100}}'
+  -d '{"flag_name":"teste-local","is_enabled":true,"rules":{"type":"PERCENTAGE","value":100}}' | jq .
 
 # Avaliar
-curl -s "http://localhost:8004/evaluate?user_id=usuario-123&flag_name=test-local"
-# Esperado: {"flag_name":"test-local","user_id":"usuario-123","result":true}
+curl -s "http://localhost:8004/evaluate?user_id=usuario-123&flag_name=teste-local"
+# Esperado: {"flag_name":"teste-local","user_id":"usuario-123","result":true}
 
-# Verificar DynamoDB local (após ~3s)
-docker exec toggle-master-microservice-kubernetes-localstack-1 \
+# Verificar DynamoDB local (aguardar ~3s)
+sleep 3
+docker exec $(docker ps -qf "name=localstack") \
   awslocal dynamodb scan \
   --table-name EvaluationEvents \
-  --region us-east-1 | jq '.Items'
+  --region us-east-1 | jq '.Count, .Items[0]'
 ```
 
-### 13.4 Parar ambiente local
+### 16.5 Parar o ambiente local
 
 ```bash
-docker compose down -v   # Remove containers e volumes
+docker compose down          # para e remove containers
+docker compose down -v       # também remove volumes (dados apagados)
 ```
 
 ---
 
-## 14. Checklist FIAP Fase 3
+## 17. Demonstração DevSecOps para o Vídeo FIAP
 
-### IaC (Terraform) ✅
+### Cenário 1: Pipeline falhando em vulnerabilidade CRITICAL
 
-- [x] **Backend Remoto:** Azure Storage Blob (`satfstatetogglemaster/tfstate/togglemaster-prod.tfstate`)
-- [x] **Módulos organizados:** networking, security, monitoring, registry, aks, database, messaging, gitops
-- [x] **Networking:** VNet `vnet-togglemaster-prod`, Subnet AKS (`10.0.1.0/24`), Subnet Private Endpoints (`10.0.2.0/24`), NSG AKS, NSG Private Endpoints
-- [x] **Cluster AKS:** `aks-togglemaster-prod` (Standard_B2s, autoscale 1-4 nodes, Azure CNI + Calico)
-- [x] **Workload Identity + OIDC** habilitados no AKS
-- [x] **Key Vault CSI Driver** habilitado no AKS
-- [x] **3x PostgreSQL Flexible Server** (B_Standard_B1ms, v15, eastus2)
-- [x] **Redis Cache** (SSL obrigatório, porta 6380, TLS 1.2+)
-- [x] **Azure Service Bus Standard** (dead-letter, lock 1min, max_delivery=5)
-- [x] **Cosmos DB Table API** (autoscale 400-4000 RU, Session consistency)
-- [x] **ACR Standard** (admin desabilitado, AcrPull via Managed Identity)
-- [x] **Azure Key Vault** (Standard, 5 Managed Identities com permissão Get/List)
-- [x] **Application Insights + Log Analytics** (OMS Agent no AKS)
-- [x] **ArgoCD via Helm** (namespace argocd, service LoadBalancer)
+```bash
+# 1. Criar branch de demonstração
+git checkout -b demo/security-fail
 
-### CI/CD DevSecOps (GitHub Actions) ✅
+# 2. Inserir dependência antiga com CVE conhecida
+cat >> analytics-service/requirements.txt << 'EOF'
 
-- [x] **Job 1 — Build & Test:** `go build ./...` + `pip install` (matrix 5 serviços)
-- [x] **Job 2 — Lint:** `golangci-lint` (Go) + `flake8` + `pylint` (Python)
-- [x] **Job 3 — SAST:** `gosec` (Go) + `bandit` (Python) — bloqueia em HIGH/CRITICAL
-- [x] **Job 3 — SCA:** `trivy fs` — bloqueia em CRITICAL
-- [x] **Regra de bloqueio:** vulnerabilidade CRITICAL → pipeline falha, não prossegue
-- [x] **Job 4 — Docker Build:** `docker/build-push-action` com cache de layers
-- [x] **Job 4 — Container Scan:** `trivy image` — bloqueia em CRITICAL antes do push
-- [x] **Job 4 — Push ACR:** tag `<sha>` + `latest`
-- [x] **Job 5 — Update GitOps:** `sed` na tag da imagem → `git commit` → `git push`
-- [x] **Pipeline Terraform:** `terraform fmt` → `validate` → `tfsec` → `plan` (PR) → `apply` (main)
+# DEMO ONLY — versão vulnerável para demonstrar bloqueio do pipeline
+boto3==1.9.0
+EOF
 
-### GitOps com ArgoCD ✅
+# 3. Commit e push — o pipeline vai FALHAR no job security-scan (Trivy SCA)
+git add analytics-service/requirements.txt
+git commit -m "demo: dependência vulnerável para teste do pipeline SAST/SCA"
+git push origin demo/security-fail
 
-- [x] **Pasta GitOps:** `gitops/manifests/` (5 serviços) + `gitops/apps/` (5 Applications)
-- [x] **ArgoCD instalado** via módulo Terraform (Helm)
-- [x] **5 Applications:** uma por microsserviço, apontando para `gitops/manifests/<service>/`
-- [x] **Auto-sync:** `prune: true` + `selfHeal: true`
-- [x] **Retry policy:** limit=3, backoff exponencial até 3min
-- [x] **CI → GitOps:** job `update-gitops` atualiza tag + commit + push → ArgoCD detecta
+# 4. Criar PR no GitHub → verificar que CI falha no Job 3 (security-scan)
+# A mensagem de erro será: "trivy found vulnerabilities of severity CRITICAL"
+```
 
-### Segurança Kubernetes ✅
+### Cenário 2: Pipeline passando após correção
 
-- [x] **NetworkPolicy** por namespace (5 arquivos) — Calico, menor privilégio
-- [x] **SecretProviderClass** por namespace (5 arquivos) — Key Vault CSI Driver
-- [x] **ServiceAccount** com anotação `azure.workload.identity/client-id`
-- [x] **Workload Identity** federado via OIDC
-- [x] **Secrets** nunca em texto plano nos manifestos commitados
+```bash
+# Ainda na branch demo/security-fail:
 
-### Correções de Bugs (Fase 2 → 3) ✅
+# 5. Reverter a dependência vulnerável
+git revert HEAD --no-edit
+git push origin demo/security-fail
 
-- [x] **[A]** `io.ReadAll` substitui `ioutil.ReadAll` (depreciado)
-- [x] **[B]** Separador `|` no `getDeterministicBucket` (hash collision fix)
-- [x] **[C]** `ServiceAPIKey` no App struct (lido uma vez no startup)
-- [x] **[D]** ServiceBus sender reutilizado (sem overhead AMQP por evento)
-- [x] **[E]** `complete_message` apenas após sucesso no Cosmos DB
+# 6. Pipeline roda novamente — todos os jobs passam desta vez
+
+# 7. Limpar a branch de demo
+git checkout master
+git branch -d demo/security-fail
+git push origin --delete demo/security-fail
+```
+
+### Cenário 3: Mostrar GitOps em ação
+
+```bash
+# Fazer uma alteração visual em um serviço
+echo "# FIAP Demo Comment — $(date)" >> flag-service/app.py
+
+git add flag-service/app.py
+git commit -m "demo: alteração no flag-service para demonstrar GitOps"
+git push origin master
+
+# O CI vai:
+# 1. Buildar nova imagem com tag SHA
+# 2. Job 5 atualiza gitops/manifests/flag-service/deployment.yaml
+# 3. ArgoCD detecta a mudança em ~3 minutos
+# 4. ArgoCD faz rollout automático no AKS
+
+# Monitorar no ArgoCD UI ou via kubectl:
+watch kubectl get pods -n togglemaster-flags
+```
 
 ---
 
-## 15. Troubleshooting
+## 18. Troubleshooting
 
-### Problema: `terraform apply` falha com "quota exceeded"
+### `terraform apply` falha com "quota exceeded"
 
 ```bash
-# PostgreSQL Flexible em eastus pode ter restrição de quota
-# A variável postgres_location já está configurada para eastus2
-# Se ainda falhar, tente outra região:
+# PostgreSQL Flexible Server pode ter restrição de quota em algumas regiões
+# O postgres_location já usa eastus2 por padrão
+# Tente outra região se necessário:
 terraform apply -var="postgres_location=westus2"
+
+# Verificar quota disponível:
+az vm list-usage --location eastus2 -o table | grep -i postgres
 ```
 
-### Problema: Pod em `CreateContainerConfigError`
+### Pod em `CreateContainerConfigError` ou `ErrImagePull`
 
 ```bash
-kubectl describe pod <pod-name> -n <namespace>
-# Verificar se o SecretProviderClass está correto
-# Verificar se a Managed Identity está federada
-kubectl get secretproviderclass -n <namespace>
-```
+# Inspecionar o pod com erro
+kubectl describe pod <nome-do-pod> -n <namespace>
 
-### Problema: ArgoCD Application em `OutOfSync`
+# Causas comuns:
+# 1. SecretProviderClass com placeholders não substituídos
+kubectl get secretproviderclass -n <namespace> -o yaml | grep REPLACE
 
-```bash
-# Forçar sync
-kubectl -n argocd patch app <app-name> \
-  --type merge \
-  -p '{"operation":{"sync":{}}}'
+# 2. Managed Identity sem acesso ao Key Vault
+KV_NAME=<seu-kv>
+az keyvault secret list --vault-name $KV_NAME  # deve funcionar
 
-# Verificar logs do ArgoCD
-kubectl logs -n argocd deployment/argocd-application-controller --tail=50
-```
-
-### Problema: HPA sem métricas (`<unknown>/70%`)
-
-```bash
-# Verificar se o Metrics Server está rodando
-kubectl get pods -n kube-system | grep metrics-server
-
-# Reinstalar se necessário
-kubectl delete -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-```
-
-### Problema: `az acr login` falha no CI
-
-```bash
-# Verificar se o Service Principal tem permissão AcrPush no ACR
-az role assignment list \
-  --assignee <CLIENT_ID> \
-  --scope /subscriptions/<SUB_ID>/resourceGroups/rg-togglemaster-prod/providers/Microsoft.ContainerRegistry/registries/acrtogglemasterprod
-
-# Adicionar permissão se necessário
-az role assignment create \
-  --assignee <CLIENT_ID> \
-  --role AcrPush \
-  --scope /subscriptions/<SUB_ID>/resourceGroups/rg-togglemaster-prod/providers/Microsoft.ContainerRegistry/registries/acrtogglemasterprod
-```
-
-### Problema: Key Vault — Pod não consegue ler secrets
-
-```bash
-# Verificar se a federação OIDC foi criada
+# 3. Federação OIDC não criada
 az identity federated-credential list \
   --identity-name "id-togglemaster-prod-auth" \
   --resource-group rg-togglemaster-prod
-
-# Verificar se a Managed Identity tem acesso ao Key Vault
-KV_NAME=<nome-do-keyvault>
-az keyvault show --name $KV_NAME --query properties.accessPolicies -o json | jq .
 ```
 
-### Destruir toda a infraestrutura (cuidado!)
+### ArgoCD Application em `OutOfSync` ou `Degraded`
 
 ```bash
-cd terraform
-terraform destroy \
-  -var="subscription_id=$(az account show --query id -o tsv)" \
-  -var="postgres_admin_password=QUALQUER" \
-  -var="master_key=QUALQUER"
+# Ver detalhes do erro
+kubectl describe application <nome-app> -n argocd
 
-# Remover também o Resource Group do tfstate (opcional)
-az group delete --name rg-tfstate-togglemaster --yes
+# Forçar resync manual
+kubectl -n argocd patch app <nome-app> \
+  --type merge \
+  -p '{"operation":{"sync":{"syncStrategy":{"apply":{"force":true}}}}}'
+
+# Logs do ArgoCD
+kubectl logs -n argocd deployment/argocd-application-controller --tail=50 | grep -i error
+```
+
+### HPA mostra `<unknown>/70%`
+
+```bash
+# Metrics Server não está rodando
+kubectl get pods -n kube-system | grep metrics-server
+
+# Reinstalar
+kubectl delete -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+sleep 10
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+kubectl wait --namespace kube-system \
+  --for=condition=ready pod \
+  --selector=k8s-app=metrics-server \
+  --timeout=90s
+```
+
+### `az acr login` falha no pipeline CI
+
+```bash
+# Verificar permissão AcrPush do Service Principal
+ACR_ID=$(az acr show --name acrtogglemasterprod --resource-group rg-togglemaster-prod --query id -o tsv)
+az role assignment list --assignee $CLIENT_ID --scope $ACR_ID -o table
+
+# Adicionar se ausente:
+az role assignment create --assignee $CLIENT_ID --role AcrPush --scope $ACR_ID
+```
+
+### Key Vault: pods não conseguem ler secrets
+
+```bash
+# 1. Verificar se a federação OIDC existe
+az identity federated-credential list \
+  --identity-name "id-togglemaster-prod-evaluation" \
+  --resource-group rg-togglemaster-prod \
+  --query "[].{Name:name, Subject:subject}" -o table
+
+# 2. Verificar access policy no Key Vault
+az keyvault show --name $KV_NAME \
+  --query properties.accessPolicies[].{Object:objectId, Permissoes:permissions.secrets} -o table
+
+# 3. Verificar se o SecretProviderClass tem os valores corretos
+kubectl get secretproviderclass -n togglemaster-evaluation -o yaml
+```
+
+### Reiniciar um deployment específico
+
+```bash
+kubectl rollout restart deployment/<nome> -n <namespace>
+kubectl rollout status deployment/<nome> -n <namespace>
 ```
 
 ---
 
-## 16. Estimativa de Custos
+## 19. Destruir Infraestrutura
 
-| Recurso | SKU | Custo mensal estimado (USD) |
+> **ATENÇÃO:** Este comando apaga todos os recursos provisionados. Não há desfazer.
+
+```bash
+cd terraform
+
+terraform destroy \
+  -var="subscription_id=$(az account show --query id -o tsv)" \
+  -var="postgres_admin_password=qualquercoisa" \
+  -var="master_key=qualquercoisa" \
+  -var="service_api_key=qualquercoisa"
+
+# Digite "yes" para confirmar
+
+# Remover também o Resource Group do tfstate (opcional):
+az group delete --name rg-tfstate-togglemaster --yes --no-wait
+```
+
+---
+
+## 20. Estimativa de Custos
+
+| Recurso | SKU | Custo/mês (USD) |
 |---|---|---|
-| AKS (2 nodes Standard_B2s) | Standard_B2s × 2 | ~$70 |
+| AKS — 2 nodes Standard_B2s | Standard_B2s × 2 | ~$70 |
 | ACR | Standard | ~$10 |
 | PostgreSQL auth | B_Standard_B1ms | ~$13 |
 | PostgreSQL flags | B_Standard_B1ms | ~$13 |
 | PostgreSQL targeting | B_Standard_B1ms | ~$13 |
 | Redis Cache | Basic C0 | ~$16 |
-| Service Bus | Standard | ~$9.81/mês base |
-| Cosmos DB | autoscale 400-4000 RU | ~$24 |
-| Key Vault | Standard | ~$0 (10k ops gratuitas/mês) |
-| Log Analytics | PerGB2018, 5GB/mês | ~$2.30 |
-| Application Insights | workspace-based | ~$0 (incluído no LA) |
-| Storage (tfstate) | Standard_LRS | ~$0.02 |
-| Bandwidth / Load Balancer | — | ~$5–10 |
+| Service Bus | Standard (10M ops) | ~$10 |
+| Cosmos DB | Autoscale 400–4000 RU | ~$24 |
+| Azure Key Vault | Standard | ~$0 (10k ops gratuitas) |
+| Log Analytics | PerGB2018, 5 GB/mês | ~$2 |
+| Application Insights | Workspace-based | incluído |
+| Storage Account (tfstate) | Standard_LRS | ~$0.02 |
+| Load Balancer / Bandwidth | — | ~$5–10 |
 | **Total estimado** | | **~$176–186/mês** |
 
-> Valores baseados nos preços Azure (eastus/eastus2, abril/maio 2026).
-> Para reduzir custos em ambiente de desenvolvimento, use `terraform destroy` ao finalizar os testes.
+> Baseado nos preços Azure eastus/eastus2 em abril/maio 2026.  
+> Para ambiente de estudos: execute `terraform destroy` ao terminar os testes para evitar cobranças.
 
 ---
 
-## Resumo dos Comandos Principais
+## Resumo dos Comandos Essenciais
 
 ```bash
-# === TERRAFORM ===
+# ── TERRAFORM ──────────────────────────────────────────────────────
 cd terraform
 terraform init
 terraform plan -out=tfplan
@@ -1179,23 +1251,25 @@ terraform apply tfplan
 terraform output -json > /tmp/tf_outputs.json
 terraform destroy
 
-# === KUBECTL ===
-kubectl get pods -A | grep togglemaster
-kubectl get hpa -A
-kubectl get networkpolicies -A
-kubectl get secretproviderclass -A
-kubectl get applications -n argocd
+# ── KUBECTL ────────────────────────────────────────────────────────
+kubectl get pods -A | grep togglemaster         # todos os pods
+kubectl get hpa -A                              # autoscalers
+kubectl get applications -n argocd             # ArgoCD apps
+kubectl get networkpolicies -A                 # políticas de rede
+kubectl get secretproviderclass -A             # CSI Key Vault
+kubectl logs -n <ns> deployment/<svc> --tail=50  # logs
 
-# === ARGOCD ===
-kubectl get svc -n argocd argocd-server -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+# ── ARGOCD ─────────────────────────────────────────────────────────
+ARGOCD_IP=$(kubectl get svc -n argocd argocd-server -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+ARGOCD_PASS=$(kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d)
+echo "https://$ARGOCD_IP  |  admin / $ARGOCD_PASS"
 
-# === DOCKER COMPOSE (local) ===
+# ── DOCKER COMPOSE (local) ─────────────────────────────────────────
 docker compose up -d --build
 docker compose ps
 docker compose down -v
 
-# === VALIDAÇÃO ===
+# ── VALIDAÇÃO RÁPIDA ───────────────────────────────────────────────
 INGRESS_IP=$(kubectl get svc -n ingress-nginx ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 for SVC in auth flags targeting evaluate analytics; do
   echo "$SVC: $(curl -s http://$INGRESS_IP/$SVC/health)"
