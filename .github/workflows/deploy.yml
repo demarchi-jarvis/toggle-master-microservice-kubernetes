@@ -1,66 +1,47 @@
-name: CI/CD — Build, Push & Deploy
+name: Deploy (Legado — substituído pelo GitOps ArgoCD)
+
+# ============================================================
+# DEPRECATED — Fase 3 usa GitOps via ArgoCD
+# Este workflow foi mantido apenas para rollback de emergência.
+#
+# O deploy agora é feito por:
+# 1. ci.yml → atualiza gitops/manifests/<service>/deployment.yaml
+# 2. ArgoCD detecta a mudança e sincroniza automaticamente no AKS
+#
+# Para acionar deploy manual de emergência:
+#   workflow_dispatch com a opção emergency_deploy: true
+# ============================================================
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-env:
-  ACR_NAME: acrtogglemasterprod
-  ACR_LOGIN_SERVER: acrtogglemasterprod.azurecr.io
-  AKS_CLUSTER: aks-togglemaster-prod
-  AKS_RESOURCE_GROUP: rg-togglemaster-prod
-
-jobs:
-  # ============================================
-  # Job 1: Build & Push Docker images to ACR
-  # ============================================
-  build-and-push:
-    name: Build & Push Images
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        service:
+    inputs:
+      service:
+        description: Serviço para deploy de emergência
+        required: true
+        type: choice
+        options:
           - auth-service
           - flag-service
           - targeting-service
           - evaluation-service
           - analytics-service
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      image_tag:
+        description: Tag da imagem (SHA do commit)
+        required: true
 
-      - name: Login to Azure
-        uses: azure/login@v2
-        with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+env:
+  ACR_LOGIN_SERVER: acrtogglemasterprod.azurecr.io
+  AKS_CLUSTER: aks-togglemaster-prod
+  AKS_RESOURCE_GROUP: rg-togglemaster-prod
 
-      - name: Login to ACR
-        run: az acr login --name ${{ env.ACR_NAME }}
-
-      - name: Build & Push image
-        run: |
-          IMAGE=${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:${{ github.sha }}
-          IMAGE_LATEST=${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:latest
-
-          docker build --platform linux/amd64 \
-            -t $IMAGE \
-            -t $IMAGE_LATEST \
-            ./${{ matrix.service }}
-
-          docker push $IMAGE
-          docker push $IMAGE_LATEST
-
-  # ============================================
-  # Job 2: Deploy to AKS
-  # ============================================
-  deploy:
-    name: Deploy to AKS
+jobs:
+  emergency-deploy:
+    name: Emergency Deploy — ${{ inputs.service }}
     runs-on: ubuntu-latest
-    needs: build-and-push
+    environment: production
+
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Login to Azure
         uses: azure/login@v2
@@ -74,107 +55,7 @@ jobs:
             --name ${{ env.AKS_CLUSTER }} \
             --overwrite-existing
 
-      - name: Apply Namespaces
-        run: kubectl apply -f k8s/base/namespaces.yaml
-
-      - name: Apply Secrets (from GitHub Secrets)
-        run: |
-          # auth-service secrets
-          kubectl apply -f - <<EOF
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: db-secrets
-            namespace: togglemaster-auth
-          type: Opaque
-          stringData:
-            auth-database-url: "${{ secrets.DB_AUTH_URL }}"
-          ---
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: app-secrets
-            namespace: togglemaster-auth
-          type: Opaque
-          stringData:
-            master-key: "${{ secrets.MASTER_KEY }}"
-          EOF
-
-          # flag-service secrets
-          kubectl apply -f - <<EOF
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: db-secrets
-            namespace: togglemaster-flags
-          type: Opaque
-          stringData:
-            flags-database-url: "${{ secrets.DB_FLAGS_URL }}"
-          EOF
-
-          # targeting-service secrets
-          kubectl apply -f - <<EOF
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: db-secrets
-            namespace: togglemaster-targeting
-          type: Opaque
-          stringData:
-            targeting-database-url: "${{ secrets.DB_TARGETING_URL }}"
-          EOF
-
-          # evaluation-service secrets
-          kubectl apply -f - <<EOF
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: redis-secrets
-            namespace: togglemaster-evaluation
-          type: Opaque
-          stringData:
-            redis-url: "${{ secrets.REDIS_URL }}"
-          ---
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: azure-secrets
-            namespace: togglemaster-evaluation
-          type: Opaque
-          stringData:
-            servicebus-connection-string: "${{ secrets.SERVICEBUS_CONNECTION_STRING }}"
-          ---
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: app-secrets
-            namespace: togglemaster-evaluation
-          type: Opaque
-          stringData:
-            service-api-key: "${{ secrets.SERVICE_API_KEY }}"
-          EOF
-
-          # analytics-service secrets
-          kubectl apply -f - <<EOF
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: azure-secrets
-            namespace: togglemaster-analytics
-          type: Opaque
-          stringData:
-            servicebus-connection-string: "${{ secrets.SERVICEBUS_CONNECTION_STRING }}"
-            cosmosdb-connection-string: "${{ secrets.COSMOSDB_CONNECTION_STRING }}"
-          EOF
-
-      - name: Deploy all services
-        run: |
-          for svc in auth-service flag-service targeting-service evaluation-service analytics-service; do
-            echo "=== Deploying $svc ==="
-            kubectl apply -f k8s/$svc/
-          done
-
-      - name: Update image tags to current SHA
+      - name: Emergency rollout
         run: |
           declare -A NS_MAP=(
             [auth-service]=togglemaster-auth
@@ -183,41 +64,8 @@ jobs:
             [evaluation-service]=togglemaster-evaluation
             [analytics-service]=togglemaster-analytics
           )
-          for svc in "${!NS_MAP[@]}"; do
-            kubectl set image deployment/$svc \
-              $svc=${{ env.ACR_LOGIN_SERVER }}/$svc:${{ github.sha }} \
-              -n "${NS_MAP[$svc]}"
-          done
-
-      - name: Wait for rollouts
-        run: |
-          declare -A NS_MAP=(
-            [auth-service]=togglemaster-auth
-            [flag-service]=togglemaster-flags
-            [targeting-service]=togglemaster-targeting
-            [evaluation-service]=togglemaster-evaluation
-            [analytics-service]=togglemaster-analytics
-          )
-          for svc in "${!NS_MAP[@]}"; do
-            echo "Waiting for $svc rollout in ${NS_MAP[$svc]}..."
-            kubectl rollout status deployment/$svc \
-              -n "${NS_MAP[$svc]}" \
-              --timeout=120s
-          done
-
-      - name: Verify health
-        run: |
-          for ns in togglemaster-auth togglemaster-flags togglemaster-targeting togglemaster-evaluation togglemaster-analytics; do
-            echo ""
-            echo "=== $ns ==="
-            kubectl get pods -n $ns
-          done
-          echo ""
-          echo "=== HPA Status ==="
-          kubectl get hpa -n togglemaster-evaluation
-          kubectl get hpa -n togglemaster-analytics
-          echo ""
-          echo "=== Ingress ==="
-          for ns in togglemaster-auth togglemaster-flags togglemaster-targeting togglemaster-evaluation togglemaster-analytics; do
-            kubectl get ingress -n $ns
-          done
+          NS="${NS_MAP[${{ inputs.service }}]}"
+          kubectl set image deployment/${{ inputs.service }} \
+            ${{ inputs.service }}=${{ env.ACR_LOGIN_SERVER }}/${{ inputs.service }}:${{ inputs.image_tag }} \
+            -n "$NS"
+          kubectl rollout status deployment/${{ inputs.service }} -n "$NS" --timeout=120s

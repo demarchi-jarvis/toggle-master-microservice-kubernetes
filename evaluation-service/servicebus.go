@@ -10,10 +10,9 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus"
 )
 
-// ServiceBusSender implementa MessageSender para Azure Service Bus
+// [Fix D] sender é criado uma única vez e reutilizado — elimina overhead de handshake AMQP por evento
 type ServiceBusSender struct {
-	client    *azservicebus.Client
-	queueName string
+	sender *azservicebus.Sender
 }
 
 func NewServiceBusSender(connectionString, queueName string) (*ServiceBusSender, error) {
@@ -21,7 +20,14 @@ func NewServiceBusSender(connectionString, queueName string) (*ServiceBusSender,
 	if err != nil {
 		return nil, fmt.Errorf("erro ao criar cliente Service Bus: %w", err)
 	}
-	return &ServiceBusSender{client: client, queueName: queueName}, nil
+
+	// [Fix D] sender criado aqui, reutilizado em todos os SendEvent()
+	sender, err := client.NewSender(queueName, nil)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao criar sender Service Bus: %w", err)
+	}
+
+	return &ServiceBusSender{sender: sender}, nil
 }
 
 func (s *ServiceBusSender) SendEvent(userID, flagName string, result bool) error {
@@ -37,13 +43,8 @@ func (s *ServiceBusSender) SendEvent(userID, flagName string, result bool) error
 		return fmt.Errorf("erro ao serializar evento: %w", err)
 	}
 
-	sender, err := s.client.NewSender(s.queueName, nil)
-	if err != nil {
-		return fmt.Errorf("erro ao criar sender: %w", err)
-	}
-	defer sender.Close(context.Background())
-
-	err = sender.SendMessage(context.Background(), &azservicebus.Message{
+	// [Fix D] reutiliza s.sender — sem criação de nova conexão por evento
+	err = s.sender.SendMessage(context.Background(), &azservicebus.Message{
 		Body: body,
 	}, nil)
 	if err != nil {

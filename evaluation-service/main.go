@@ -14,22 +14,21 @@ import (
 	"github.com/joho/godotenv"
 )
 
-// Contexto global para o Redis
 var ctx = context.Background()
 
-// App struct para injeção de dependência
+// [Fix C] ServiceAPIKey é campo do App struct — lido uma única vez no main()
 type App struct {
 	RedisClient         *redis.Client
 	MsgSender           MessageSender
 	HttpClient          *http.Client
 	FlagServiceURL      string
 	TargetingServiceURL string
+	ServiceAPIKey       string
 }
 
 func main() {
-	_ = godotenv.Load() // Carrega .env para dev local
+	_ = godotenv.Load()
 
-	// --- Configuração ---
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8004"
@@ -37,7 +36,7 @@ func main() {
 
 	redisURL := os.Getenv("REDIS_URL")
 	if redisURL == "" {
-		log.Fatal("REDIS_URL deve ser definida (ex: redis://localhost:6379)")
+		log.Fatal("REDIS_URL deve ser definida")
 	}
 
 	flagSvcURL := os.Getenv("FLAG_SERVICE_URL")
@@ -50,9 +49,12 @@ func main() {
 		log.Fatal("TARGETING_SERVICE_URL deve ser definida")
 	}
 
-	// --- Inicializa Clientes ---
-	
-	// Cliente Redis
+	// [Fix C] Lida uma única vez na inicialização
+	serviceAPIKey := os.Getenv("SERVICE_API_KEY")
+	if serviceAPIKey == "" {
+		log.Fatal("SERVICE_API_KEY deve ser definida")
+	}
+
 	opt, err := redis.ParseURL(redisURL)
 	if err != nil {
 		log.Fatalf("Não foi possível parsear a URL do Redis: %v", err)
@@ -63,12 +65,10 @@ func main() {
 	}
 	log.Println("Conectado ao Redis com sucesso!")
 
-	// Inicializa o MessageSender baseado no CLOUD_PROVIDER
 	var msgSender MessageSender
-	cloudProvider := os.Getenv("CLOUD_PROVIDER") // "azure" ou "aws" (default)
+	cloudProvider := os.Getenv("CLOUD_PROVIDER")
 
 	if cloudProvider == "azure" {
-		// Azure Service Bus
 		sbConnStr := os.Getenv("AZURE_SERVICEBUS_CONNECTION_STRING")
 		sbQueueName := os.Getenv("AZURE_SERVICEBUS_QUEUE_NAME")
 		if sbConnStr == "" || sbQueueName == "" {
@@ -79,14 +79,11 @@ func main() {
 			log.Fatalf("Não foi possível criar Service Bus sender: %v", err)
 		}
 		msgSender = sender
-		log.Println("Cliente Azure Service Bus inicializado com sucesso.")
+		log.Println("Cliente Azure Service Bus inicializado.")
 	} else {
-		// AWS SQS (default - para dev local com LocalStack)
 		sqsQueueURL := os.Getenv("AWS_SQS_URL")
 		awsRegion := os.Getenv("AWS_REGION")
-		if sqsQueueURL == "" {
-			log.Println("Atenção: AWS_SQS_URL não definida. Eventos não serão enviados.")
-		} else {
+		if sqsQueueURL != "" {
 			if awsRegion == "" {
 				log.Fatal("AWS_REGION deve ser definida para usar SQS")
 			}
@@ -100,25 +97,21 @@ func main() {
 				log.Fatalf("Não foi possível criar sessão AWS: %v", err)
 			}
 			msgSender = &SQSSender{SqsSvc: sqs.New(sess), QueueURL: sqsQueueURL}
-			log.Println("Cliente SQS inicializado com sucesso.")
+			log.Println("Cliente SQS inicializado.")
 		}
 	}
 
-	// Cliente HTTP (com timeout)
-	httpClient := &http.Client{
-		Timeout: 5 * time.Second,
-	}
+	httpClient := &http.Client{Timeout: 5 * time.Second}
 
-	// Cria a instância da App
 	app := &App{
 		RedisClient:         rdb,
 		MsgSender:           msgSender,
 		HttpClient:          httpClient,
 		FlagServiceURL:      flagSvcURL,
 		TargetingServiceURL: targetingSvcURL,
+		ServiceAPIKey:       serviceAPIKey, // [Fix C]
 	}
 
-	// --- Rotas ---
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", app.healthHandler)
 	mux.HandleFunc("/evaluate", app.evaluationHandler)

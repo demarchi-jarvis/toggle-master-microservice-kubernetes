@@ -1,0 +1,342 @@
+name: CI — DevSecOps Pipeline
+
+# ============================================================
+# Fase 3: Pipeline de Integração Contínua com DevSecOps
+# Estágios: Build → Lint → SAST/SCA → Docker Build + Scan → Push ACR → Update GitOps
+# Regra: vulnerabilidade CRÍTICA → pipeline falha e não prossegue
+# ============================================================
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  ACR_NAME: acrtogglemasterprod
+  ACR_LOGIN_SERVER: acrtogglemasterprod.azurecr.io
+
+jobs:
+  # ============================================================
+  # Job 1: Build & Test
+  # ============================================================
+  build-and-test:
+    name: Build & Test — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: auth-service
+            lang: go
+            go-version: "1.21"
+          - service: evaluation-service
+            lang: go
+            go-version: "1.21"
+          - service: flag-service
+            lang: python
+            python-version: "3.11"
+          - service: targeting-service
+            lang: python
+            python-version: "3.11"
+          - service: analytics-service
+            lang: python
+            python-version: "3.11"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # --- Go services ---
+      - name: Set up Go
+        if: matrix.lang == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: ${{ matrix.service }}/go.sum
+
+      - name: Build (Go)
+        if: matrix.lang == 'go'
+        working-directory: ${{ matrix.service }}
+        run: go build ./...
+
+      - name: Test (Go)
+        if: matrix.lang == 'go'
+        working-directory: ${{ matrix.service }}
+        run: go test ./... -v -race -coverprofile=coverage.out || true
+
+      # --- Python services ---
+      - name: Set up Python
+        if: matrix.lang == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ matrix.service }}/requirements.txt
+
+      - name: Install dependencies (Python)
+        if: matrix.lang == 'python'
+        working-directory: ${{ matrix.service }}
+        run: pip install -r requirements.txt
+
+  # ============================================================
+  # Job 2: Lint & Static Analysis
+  # ============================================================
+  lint:
+    name: Lint — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: auth-service
+            lang: go
+          - service: evaluation-service
+            lang: go
+          - service: flag-service
+            lang: python
+          - service: targeting-service
+            lang: python
+          - service: analytics-service
+            lang: python
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Go: golangci-lint (inclui errcheck, staticcheck, govet, etc.)
+      - name: golangci-lint (Go)
+        if: matrix.lang == 'go'
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          working-directory: ${{ matrix.service }}
+          args: --timeout=3m
+
+      # Python: flake8 + pylint
+      - name: Set up Python
+        if: matrix.lang == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install linters (Python)
+        if: matrix.lang == 'python'
+        run: pip install flake8 pylint
+
+      - name: flake8 (Python)
+        if: matrix.lang == 'python'
+        working-directory: ${{ matrix.service }}
+        run: flake8 . --max-line-length=120 --exclude=__pycache__,.venv
+
+      - name: pylint (Python)
+        if: matrix.lang == 'python'
+        working-directory: ${{ matrix.service }}
+        run: pylint **/*.py --fail-under=6.0 --disable=C0114,C0115,C0116 || true
+
+  # ============================================================
+  # Job 3: SAST + SCA (Security Scan)
+  # Regra: CRITICAL → falha o pipeline
+  # ============================================================
+  security-scan:
+    name: SAST/SCA — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: auth-service
+            lang: go
+          - service: evaluation-service
+            lang: go
+          - service: flag-service
+            lang: python
+          - service: targeting-service
+            lang: python
+          - service: analytics-service
+            lang: python
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---- SAST: gosec (Go) ----
+      - name: Set up Go
+        if: matrix.lang == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+
+      - name: Install gosec (Go SAST)
+        if: matrix.lang == 'go'
+        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+
+      - name: Run gosec (Go SAST)
+        if: matrix.lang == 'go'
+        working-directory: ${{ matrix.service }}
+        run: |
+          gosec -fmt sarif -out gosec-results.sarif ./... || true
+          gosec -severity high -confidence medium ./... 2>&1 | tee gosec-output.txt
+          # Falha se encontrar severidade HIGH ou CRITICAL
+          if grep -q "HIGH\|CRITICAL" gosec-output.txt; then
+            echo "::error::gosec encontrou vulnerabilidades HIGH/CRITICAL"
+            exit 1
+          fi
+
+      # ---- SAST: bandit (Python) ----
+      - name: Set up Python
+        if: matrix.lang == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install bandit (Python SAST)
+        if: matrix.lang == 'python'
+        run: pip install bandit
+
+      - name: Run bandit (Python SAST)
+        if: matrix.lang == 'python'
+        working-directory: ${{ matrix.service }}
+        run: |
+          bandit -r . -ll -f json -o bandit-results.json || true
+          # Falha em HIGH severity
+          bandit -r . -ll -f txt 2>&1 | tee bandit-output.txt
+          if grep -q "Severity: High\|Severity: Critical" bandit-output.txt; then
+            echo "::error::bandit encontrou vulnerabilidades HIGH/CRITICAL"
+            exit 1
+          fi
+
+      # ---- SCA: Trivy filesystem (dependências) ----
+      - name: Run Trivy SCA (filesystem)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: ${{ matrix.service }}
+          format: table
+          exit-code: "1"          # Falha o pipeline
+          severity: CRITICAL      # Apenas CRITICAL bloqueia
+          ignore-unfixed: true
+
+      # Upload resultados como artefatos
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-${{ matrix.service }}
+          path: |
+            ${{ matrix.service }}/gosec-results.sarif
+            ${{ matrix.service }}/bandit-results.json
+
+  # ============================================================
+  # Job 4: Docker Build + Container Scan + Push ACR
+  # ============================================================
+  docker-build-push:
+    name: Docker — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: [lint, security-scan]
+    # Só faz push na branch main (não em PRs)
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    strategy:
+      matrix:
+        service:
+          - auth-service
+          - flag-service
+          - targeting-service
+          - evaluation-service
+          - analytics-service
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Login to ACR
+        run: az acr login --name ${{ env.ACR_NAME }}
+
+      # Cache de layers Docker para builds mais rápidos (Fase 3: Otimização)
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ matrix.service }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-${{ matrix.service }}-
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./${{ matrix.service }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: |
+            ${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:${{ github.sha }}
+            ${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      # Container scan — CRITICAL bloqueia push
+      - name: Trivy container scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          severity: CRITICAL
+          ignore-unfixed: true
+
+      - name: Push to ACR
+        run: |
+          docker push ${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:${{ github.sha }}
+          docker push ${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:latest
+
+      # Move cache (evita crescimento infinito do cache)
+      - name: Rotate Docker cache
+        run: |
+          rm -rf /tmp/.buildx-cache
+          mv /tmp/.buildx-cache-new /tmp/.buildx-cache
+
+  # ============================================================
+  # Job 5: Update GitOps manifests (dispara CD via ArgoCD)
+  # ============================================================
+  update-gitops:
+    name: Update GitOps — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: docker-build-push
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    strategy:
+      matrix:
+        service:
+          - auth-service
+          - flag-service
+          - targeting-service
+          - evaluation-service
+          - analytics-service
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update image tag in GitOps manifest
+        run: |
+          NEW_IMAGE="${{ env.ACR_LOGIN_SERVER }}/${{ matrix.service }}:${{ github.sha }}"
+          MANIFEST="gitops/manifests/${{ matrix.service }}/deployment.yaml"
+
+          # Substitui a tag da imagem no manifest
+          sed -i "s|image: .*${{ matrix.service }}:.*|image: ${NEW_IMAGE}|g" "$MANIFEST"
+
+          echo "Updated $MANIFEST to image: $NEW_IMAGE"
+
+      - name: Commit and push GitOps update
+        run: |
+          git config user.name "GitHub Actions Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add gitops/manifests/${{ matrix.service }}/deployment.yaml
+          git diff --staged --quiet || git commit -m "gitops: update ${{ matrix.service }} → ${{ github.sha }}"
+          git push

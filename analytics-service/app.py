@@ -8,21 +8,17 @@ import logging
 from flask import Flask, jsonify
 from dotenv import load_dotenv
 
-# Configura o logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 log = logging.getLogger(__name__)
 
-# Carrega .env para desenvolvimento local
 load_dotenv()
 
-# --- Configuração ---
-CLOUD_PROVIDER = os.getenv("CLOUD_PROVIDER", "aws")  # "azure" ou "aws" (default)
+CLOUD_PROVIDER = os.getenv("CLOUD_PROVIDER", "aws")
 
 
 # ===================== AWS (LocalStack / SQS + DynamoDB) =====================
 
 def init_aws():
-    """Inicializa clientes AWS (SQS + DynamoDB)."""
     import boto3
     from botocore.exceptions import NoCredentialsError
 
@@ -31,7 +27,7 @@ def init_aws():
     table_name = os.getenv("AWS_DYNAMODB_TABLE")
 
     if not all([region, queue_url, table_name]):
-        log.critical("Erro: AWS_REGION, AWS_SQS_URL, e AWS_DYNAMODB_TABLE devem ser definidos.")
+        log.critical("Erro: AWS_REGION, AWS_SQS_URL e AWS_DYNAMODB_TABLE devem ser definidos.")
         sys.exit(1)
 
     try:
@@ -48,7 +44,7 @@ def init_aws():
 
 
 def aws_process_message(sqs, dynamo, queue_url, table_name, message):
-    """Processa uma mensagem SQS e insere no DynamoDB."""
+    """Processa mensagem SQS. delete_message só é chamado após put_item bem-sucedido."""
     from botocore.exceptions import ClientError
     try:
         log.info(f"Processando mensagem ID: {message['MessageId']}")
@@ -77,7 +73,6 @@ def aws_process_message(sqs, dynamo, queue_url, table_name, message):
 
 
 def aws_worker_loop(sqs, dynamo, queue_url, table_name):
-    """Loop principal do worker SQS."""
     from botocore.exceptions import ClientError
     log.info("Iniciando o worker SQS...")
     while True:
@@ -87,11 +82,7 @@ def aws_worker_loop(sqs, dynamo, queue_url, table_name):
                 MaxNumberOfMessages=10,
                 WaitTimeSeconds=20
             )
-            messages = response.get('Messages', [])
-            if not messages:
-                continue
-            log.info(f"Recebidas {len(messages)} mensagens.")
-            for msg in messages:
+            for msg in response.get('Messages', []):
                 aws_process_message(sqs, dynamo, queue_url, table_name, msg)
         except ClientError as e:
             log.error(f"Erro do Boto3 no loop SQS: {e}")
@@ -104,7 +95,6 @@ def aws_worker_loop(sqs, dynamo, queue_url, table_name):
 # ===================== Azure (Service Bus + Cosmos DB Table) =====================
 
 def init_azure():
-    """Inicializa clientes Azure (Service Bus + Cosmos DB Table)."""
     from azure.servicebus import ServiceBusClient
     from azure.data.tables import TableServiceClient
 
@@ -114,7 +104,7 @@ def init_azure():
     cosmos_table_name = os.getenv("AZURE_COSMOSDB_TABLE_NAME", "EvaluationEvents")
 
     if not all([sb_conn_str, sb_queue_name, cosmos_conn_str]):
-        log.critical("Erro: AZURE_SERVICEBUS_CONNECTION_STRING, AZURE_SERVICEBUS_QUEUE_NAME e AZURE_COSMOSDB_CONNECTION_STRING devem ser definidos.")
+        log.critical("Erro: variáveis Azure não configuradas.")
         sys.exit(1)
 
     sb_client = ServiceBusClient.from_connection_string(sb_conn_str)
@@ -126,37 +116,42 @@ def init_azure():
 
 
 def azure_process_message(table_client, message):
-    """Processa uma mensagem do Service Bus e insere no Cosmos DB Table."""
-    try:
-        body = json.loads(str(message))
-        event_id = str(uuid.uuid4())
+    """
+    [Fix E] Exceções propagam — não são capturadas aqui.
+    O caller (azure_worker_loop) decide se chama complete_message ou não.
+    """
+    body = json.loads(str(message))
+    event_id = str(uuid.uuid4())
 
-        entity = {
-            'PartitionKey': body['flag_name'],
-            'RowKey': event_id,
-            'user_id': body['user_id'],
-            'flag_name': body['flag_name'],
-            'result': body['result'],
-            'timestamp': body['timestamp']
-        }
+    entity = {
+        'PartitionKey': body['flag_name'],
+        'RowKey': event_id,
+        'user_id': body['user_id'],
+        'flag_name': body['flag_name'],
+        'result': body['result'],
+        'timestamp': body['timestamp']
+    }
 
-        table_client.create_entity(entity=entity)
-        log.info(f"Evento {event_id} (Flag: {body['flag_name']}) salvo no Cosmos DB Table.")
-    except json.JSONDecodeError:
-        log.error("Erro ao decodificar JSON da mensagem do Service Bus.")
-    except Exception as e:
-        log.error(f"Erro ao processar mensagem do Service Bus: {e}")
+    table_client.create_entity(entity=entity)
+    log.info(f"Evento {event_id} (Flag: {body['flag_name']}) salvo no Cosmos DB Table.")
 
 
 def azure_worker_loop(sb_client, queue_name, table_client):
-    """Loop principal do worker Azure Service Bus."""
+    """
+    [Fix E] complete_message só é chamado após create_entity bem-sucedido.
+    Em caso de falha, o lock expira e o Service Bus re-entrega a mensagem.
+    """
     log.info("Iniciando o worker Azure Service Bus...")
     while True:
         try:
             with sb_client.get_queue_receiver(queue_name=queue_name, max_wait_time=20) as receiver:
                 for message in receiver:
-                    azure_process_message(table_client, message)
-                    receiver.complete_message(message)
+                    try:
+                        azure_process_message(table_client, message)
+                        receiver.complete_message(message)  # só aqui, após sucesso
+                    except Exception as e:
+                        log.error(f"Falha ao processar mensagem: {e}. Lock vai expirar — Service Bus re-entregará.")
+                        # Não chama complete_message → lock expira → re-entrega automática
         except Exception as e:
             log.error(f"Erro no loop Service Bus: {e}")
             time.sleep(10)
@@ -166,6 +161,7 @@ def azure_worker_loop(sb_client, queue_name, table_client):
 
 app = Flask(__name__)
 
+
 @app.route('/health')
 def health():
     return jsonify({"status": "ok"})
@@ -174,7 +170,6 @@ def health():
 # ===================== Inicialização =====================
 
 def start_worker():
-    """Inicia o worker de fila em uma thread separada."""
     if CLOUD_PROVIDER == "azure":
         sb_client, queue_name, table_client = init_azure()
         target = azure_worker_loop

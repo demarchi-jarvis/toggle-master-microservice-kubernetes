@@ -1,0 +1,45 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: evaluation-service-netpol
+  namespace: togglemaster-evaluation
+spec:
+  podSelector:
+    matchLabels:
+      app: evaluation-service
+  policyTypes:
+    - Ingress
+    - Egress
+
+  ingress:
+    # Hot path — aceita apenas do Ingress NGINX
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8004
+
+  egress:
+    # flag-service (GET /flags/<name>)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: togglemaster-flags
+      ports:
+        - port: 8002
+    # targeting-service (GET /rules/<flag_name>)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: togglemaster-targeting
+      ports:
+        - port: 8003
+    # Redis (cache) + Service Bus (fila) + Azure services
+    - to: []
+      ports:
+        - port: 6380  # Redis SSL (após fix)
+        - port: 5671  # AMQP SSL (Service Bus)
+        - port: 443
+        - port: 53
+          protocol: UDP

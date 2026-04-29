@@ -1,0 +1,117 @@
+# ============================================================
+# GitOps manifest — evaluation-service (hot path)
+# HPA: min=2, max=10 @ 70% CPU
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaluation-service
+  namespace: togglemaster-evaluation
+  labels:
+    app: evaluation-service
+    managed-by: argocd
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: evaluation-service
+  template:
+    metadata:
+      labels:
+        app: evaluation-service
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: evaluation-service-sa
+      containers:
+        - name: evaluation-service
+          image: acrtogglemasterprod.azurecr.io/evaluation-service:latest
+          ports:
+            - containerPort: 8004
+          env:
+            - name: PORT
+              value: "8004"
+            - name: CLOUD_PROVIDER
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: cloud-provider
+            - name: FLAG_SERVICE_URL
+              value: "http://flag-service.togglemaster-flags.svc.cluster.local:8002"
+            - name: TARGETING_SERVICE_URL
+              value: "http://targeting-service.togglemaster-targeting.svc.cluster.local:8003"
+            - name: AZURE_SERVICEBUS_QUEUE_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: servicebus-queue-name
+            - name: APPLICATIONINSIGHTS_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: monitoring-secrets
+                  key: appinsights-connection-string
+          envFrom:
+            - secretRef:
+                name: evaluation-kv-secrets  # Redis URL, Service Bus conn, API Key via Key Vault CSI
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits:   { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /health, port: 8004 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8004 }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: evaluation-kv-provider
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: evaluation-service
+  namespace: togglemaster-evaluation
+spec:
+  selector:
+    app: evaluation-service
+  ports:
+    - port: 8004
+      targetPort: 8004
+  type: ClusterIP
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: evaluation-service-hpa
+  namespace: togglemaster-evaluation
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: evaluation-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: evaluation-service-sa
+  namespace: togglemaster-evaluation
+  annotations:
+    azure.workload.identity/client-id: "REPLACE_WITH_MANAGED_IDENTITY_CLIENT_ID"

@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: auth-service
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    phase: "3"
+    team: platform
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/DemarchiWorking/toggle-master-microservice-kubernetes
+    targetRevision: HEAD
+    path: gitops/manifests/auth-service
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: togglemaster-auth
+  syncPolicy:
+    automated:
+      prune: true      # Remove recursos deletados do Git
+      selfHeal: true   # Reverte mudanças manuais no cluster
+    syncOptions:
+      - CreateNamespace=false
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

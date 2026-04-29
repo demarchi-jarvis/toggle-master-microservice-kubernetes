@@ -1,0 +1,47 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: targeting-service-netpol
+  namespace: togglemaster-targeting
+spec:
+  podSelector:
+    matchLabels:
+      app: targeting-service
+  policyTypes:
+    - Ingress
+    - Egress
+
+  ingress:
+    # Aceita do Ingress NGINX (tráfego público)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8003
+    # Aceita do evaluation-service (GET /rules/<flag_name> no cache miss)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: togglemaster-evaluation
+      ports:
+        - port: 8003
+
+  egress:
+    # auth-service para validação de API Key
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: togglemaster-auth
+      ports:
+        - port: 8001
+    # PostgreSQL targeting_db
+    - to: []
+      ports:
+        - port: 5432
+    # Azure Key Vault + DNS
+    - to: []
+      ports:
+        - port: 443
+        - port: 53
+          protocol: UDP

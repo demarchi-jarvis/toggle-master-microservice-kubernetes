@@ -123,3 +123,16 @@ variable "master_key" {
   sensitive   = true
   default     = "master-key-prod-2026"
 }
+
+variable "service_api_key" {
+  description = "Internal service-to-service API key (must match hash in auth DB seed)"
+  type        = string
+  sensitive   = true
+  default     = "tm_key_service_internal_dev"
+}
+
+variable "github_repo_url" {
+  description = "GitHub repository URL monitored by ArgoCD"
+  type        = string
+  default     = "https://github.com/DemarchiWorking/toggle-master-microservice-kubernetes"
+}
