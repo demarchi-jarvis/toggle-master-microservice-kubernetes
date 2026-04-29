@@ -163,3 +163,29 @@ resource "kubernetes_config_map" "analytics_app_config" {
 
   depends_on = [kubernetes_namespace.togglemaster]
 }
+
+# ---- NGINX Ingress Controller ----
+# Cria um Azure LoadBalancer com IP público que recebe requisições HTTP externas.
+# Os Ingress resources nos gitops/manifests/ usam ingressClassName: nginx.
+
+resource "helm_release" "nginx_ingress" {
+  name             = "ingress-nginx"
+  repository       = "https://kubernetes.github.io/ingress-nginx"
+  chart            = "ingress-nginx"
+  version          = "4.10.1"
+  namespace        = "ingress-nginx"
+  create_namespace = true
+  timeout          = 300
+
+  set {
+    name  = "controller.service.type"
+    value = "LoadBalancer"
+  }
+
+  set {
+    name  = "controller.service.annotations.service\\.beta\\.kubernetes\\.io/azure-load-balancer-health-probe-request-path"
+    value = "/healthz"
+  }
+
+  depends_on = [module.aks]
+}

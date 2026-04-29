@@ -153,19 +153,20 @@ jobs:
             -var="master_key=${{ secrets.MASTER_KEY }}" \
             -var="service_api_key=${{ secrets.SERVICE_API_KEY }}"
 
-      # Stage 1b: cria recursos Kubernetes (namespaces, secrets, configmaps)
-      # Separado porque depende do AKS criado no Stage 1
-      - name: Terraform Apply — Stage 1b (Kubernetes resources)
+      # Stage 1b: cria NGINX Ingress Controller + recursos Kubernetes base
+      # (namespaces, secrets, configmaps) — tudo que o AKS precisa antes do ArgoCD
+      - name: Terraform Apply — Stage 1b (NGINX + Kubernetes resources)
         working-directory: terraform
         run: |
           terraform apply -auto-approve \
-            -target=kubernetes_namespace.togglemaster \
-            -target=kubernetes_secret.monitoring      \
-            -target=kubernetes_secret.auth_kv         \
-            -target=kubernetes_secret.flag_kv         \
-            -target=kubernetes_secret.targeting_kv    \
-            -target=kubernetes_secret.evaluation_kv   \
-            -target=kubernetes_secret.analytics_kv    \
+            -target=helm_release.nginx_ingress          \
+            -target=kubernetes_namespace.togglemaster   \
+            -target=kubernetes_secret.monitoring        \
+            -target=kubernetes_secret.auth_kv           \
+            -target=kubernetes_secret.flag_kv           \
+            -target=kubernetes_secret.targeting_kv      \
+            -target=kubernetes_secret.evaluation_kv     \
+            -target=kubernetes_secret.analytics_kv      \
             -target=kubernetes_config_map.evaluation_app_config \
             -target=kubernetes_config_map.analytics_app_config  \
             -var="subscription_id=${{ secrets.ARM_SUBSCRIPTION_ID }}" \
@@ -206,3 +207,21 @@ jobs:
 
       - name: Bootstrap ArgoCD Applications
         run: kubectl apply -f gitops/apps/
+
+      - name: Show external IP (use para curl após pods estarem Ready)
+        run: |
+          echo "Aguardando IP externo do NGINX Ingress..."
+          kubectl wait --for=jsonpath='{.status.loadBalancer.ingress[0].ip}' \
+            service/ingress-nginx-controller -n ingress-nginx --timeout=180s || true
+          EXTERNAL_IP=$(kubectl get svc ingress-nginx-controller -n ingress-nginx \
+            -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || echo "pendente")
+          echo "============================================"
+          echo "EXTERNAL_IP: $EXTERNAL_IP"
+          echo ""
+          echo "Exemplos de curl (após pods estarem Running):"
+          echo "  curl http://$EXTERNAL_IP/auth/health"
+          echo "  curl http://$EXTERNAL_IP/flags/health"
+          echo "  curl http://$EXTERNAL_IP/targeting/health"
+          echo "  curl http://$EXTERNAL_IP/evaluate/health"
+          echo "  curl http://$EXTERNAL_IP/analytics/health"
+          echo "============================================"

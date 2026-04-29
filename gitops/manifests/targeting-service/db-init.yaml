@@ -1,0 +1,62 @@
+# ConfigMap com o SQL de inicialização do targeting-service
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-init-targeting
+  namespace: togglemaster-targeting
+data:
+  init.sql: |
+    CREATE TABLE IF NOT EXISTS targeting_rules (
+        id SERIAL PRIMARY KEY,
+        flag_name VARCHAR(100) UNIQUE NOT NULL,
+        is_enabled BOOLEAN NOT NULL DEFAULT true,
+        rules JSONB NOT NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE OR REPLACE FUNCTION trigger_set_timestamp()
+    RETURNS TRIGGER AS $$
+    BEGIN
+      NEW.updated_at = NOW();
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+
+    DROP TRIGGER IF EXISTS set_timestamp ON targeting_rules;
+
+    CREATE TRIGGER set_timestamp
+    BEFORE UPDATE ON targeting_rules
+    FOR EACH ROW
+    EXECUTE PROCEDURE trigger_set_timestamp();
+---
+# Job que inicializa o schema do targeting-service.
+# DATABASE_URL vem do Secret criado pelo Terraform (targeting-kv-secrets).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-init-targeting
+  namespace: togglemaster-targeting
+spec:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 5
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init-targeting-db
+          image: postgres:15-alpine
+          command: ["/bin/sh", "-c", "psql \"$DATABASE_URL\" -f /sql/init.sql"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: targeting-kv-secrets
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+      volumes:
+        - name: sql
+          configMap:
+            name: db-init-targeting
