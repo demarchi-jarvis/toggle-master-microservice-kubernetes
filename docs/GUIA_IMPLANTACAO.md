@@ -368,14 +368,34 @@ terraform plan -out=tfplan 2>&1 | tee /tmp/tfplan.log
 # + module.gitops.helm_release.argocd
 ```
 
-### 6.5 Aplicar a infraestrutura
+### 6.5 Aplicar a infraestrutura em DOIS estágios
 
-> **Tempo estimado:** 25–40 minutos  
-> AKS: ~15 min · PostgreSQL (3×): ~10 min · Cosmos DB: ~5 min · Redis: ~10 min
+> **Obrigatório:** O ArgoCD é instalado via Helm dentro do AKS. O provider Helm precisa do cluster já existir.  
+> Por isso o apply é feito em 2 etapas.
 
+> **Tempo estimado total:** 30–45 minutos
+
+**Estágio 1 — Provisiona toda a infraestrutura Azure (sem ArgoCD):**
 ```bash
-terraform apply tfplan
-# Digite "yes" quando solicitado (ou use -auto-approve para automação)
+terraform apply \
+  -target=module.networking \
+  -target=module.security   \
+  -target=module.monitoring \
+  -target=module.registry   \
+  -target=module.aks        \
+  -target=module.database   \
+  -target=module.messaging  \
+  -auto-approve
+
+# Aguardar ~25-35 minutos
+# Saída final: Apply complete! Resources: ~50 added, 0 changed, 0 destroyed.
+```
+
+**Estágio 2 — Instala ArgoCD no AKS (agora que o cluster existe):**
+```bash
+terraform apply -auto-approve
+
+# Saída final: Apply complete! Resources: 1 added (helm_release.argocd), 0 changed, 0 destroyed.
 ```
 
 ### 6.6 Salvar outputs em variáveis de ambiente
@@ -634,6 +654,10 @@ git push origin master
 
 ## 10. PASSO 7 — Aplicar Base do Cluster Kubernetes
 
+> **IMPORTANTE:** Aplique APENAS os arquivos listados abaixo de cada serviço.  
+> NÃO execute `kubectl apply -f k8s/${SVC}/` (diretório completo), pois inclui  
+> `secrets.yaml` e `deployment.yaml` do Phase 2 que conflitam com Key Vault CSI e ArgoCD.
+
 ### 10.1 Criar namespaces
 
 ```bash
@@ -648,7 +672,25 @@ kubectl get namespaces | grep togglemaster
 # togglemaster-targeting     Active
 ```
 
-### 10.2 Aplicar NetworkPolicies (segurança por namespace)
+### 10.2 Aplicar ConfigMaps (dados não-sensíveis)
+
+```bash
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  kubectl apply -f k8s/${SVC}/configmap.yaml
+  echo "✓ ConfigMap: ${SVC}"
+done
+```
+
+### 10.3 Aplicar Ingress (rotas NGINX)
+
+```bash
+for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
+  kubectl apply -f k8s/${SVC}/ingress.yaml
+  echo "✓ Ingress: ${SVC}"
+done
+```
+
+### 10.4 Aplicar NetworkPolicies (segurança por namespace)
 
 ```bash
 for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
@@ -660,7 +702,7 @@ done
 kubectl get networkpolicies -A | grep togglemaster
 ```
 
-### 10.3 Aplicar SecretProviderClasses (Key Vault CSI)
+### 10.5 Aplicar SecretProviderClasses (Key Vault CSI)
 
 ```bash
 for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
@@ -672,7 +714,7 @@ done
 kubectl get secretproviderclass -A
 ```
 
-### 10.4 Criar secrets de monitoramento (Application Insights)
+### 10.6 Criar secrets de monitoramento (Application Insights)
 
 ```bash
 APPINSIGHTS_CONN=$(cd terraform && terraform output -raw application_insights_connection_string)
@@ -684,6 +726,21 @@ for NS in togglemaster-auth togglemaster-flags togglemaster-targeting \
     --from-literal=appinsights-connection-string="$APPINSIGHTS_CONN" \
     --dry-run=client -o yaml | kubectl apply -f -
   echo "✓ monitoring-secrets: $NS"
+done
+```
+
+### 10.7 Aplicar Jobs de inicialização dos bancos (apenas auth, flag, targeting)
+
+```bash
+for SVC in auth-service flag-service targeting-service; do
+  kubectl apply -f k8s/${SVC}/db-init-job.yaml
+  echo "✓ DB Init Job: ${SVC}"
+done
+
+# Aguardar conclusão
+for NS in togglemaster-auth togglemaster-flags togglemaster-targeting; do
+  kubectl wait job --all --namespace=$NS --for=condition=complete --timeout=300s
+  echo "✓ DB init concluído: $NS"
 done
 ```
 
@@ -848,42 +905,24 @@ Abra `https://<ARGOCD_IP>` no browser. Você verá os 5 Applications com status 
 
 ---
 
-## 14. PASSO 11 — Inicialização dos Bancos de Dados
+## 14. PASSO 11 — Verificar pods após sync do ArgoCD
 
-Os K8s Jobs no diretório `k8s/` inicializam o schema PostgreSQL de cada serviço.
-
-### 14.1 Aplicar todos os manifestos K8s
+Os bancos já foram inicializados no Passo 7 (10.7). Aguarde o ArgoCD sincronizar os deployments.
 
 ```bash
-for SVC in auth-service flag-service targeting-service evaluation-service analytics-service; do
-  echo "Aplicando k8s/${SVC}/..."
-  kubectl apply -f k8s/${SVC}/
-done
-```
-
-### 14.2 Aguardar Jobs de init completarem
-
-```bash
-for NS in togglemaster-auth togglemaster-flags togglemaster-targeting; do
-  echo "Aguardando Jobs em $NS..."
-  kubectl wait job \
-    --all \
-    --namespace=$NS \
-    --for=condition=complete \
-    --timeout=300s
-  echo "✓ Jobs concluídos em $NS"
-done
-```
-
-### 14.3 Verificar pods em execução
-
-```bash
+# Aguardar pods ficarem Running em todos os namespaces
 for NS in togglemaster-auth togglemaster-flags togglemaster-targeting \
           togglemaster-evaluation togglemaster-analytics; do
   echo "=== $NS ==="
   kubectl get pods -n $NS
-  # Esperado: 2 pods em Running (1/1 Ready) por namespace (exceto analytics/evaluation: 2/1 pelo HPA)
+  # Esperado: 2 pods Running (1/1 Ready) por namespace
 done
+
+# Se algum pod estiver em CreateContainerConfigError, verificar:
+# 1. SecretProviderClass com placeholders preenchidos?
+# 2. Federação OIDC criada (Passo 8)?
+# 3. monitoring-secrets criado (Passo 7.6)?
+kubectl describe pod <nome-do-pod> -n <namespace>
 ```
 
 ---

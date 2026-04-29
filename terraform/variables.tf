@@ -2,6 +2,12 @@
 # General
 # ============================================
 
+variable "log_retention_days" {
+  description = "Log Analytics workspace retention in days"
+  type        = number
+  default     = 30
+}
+
 variable "subscription_id" {
   description = "Azure Subscription ID"
   type        = string

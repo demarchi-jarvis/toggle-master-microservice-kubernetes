@@ -107,6 +107,8 @@ module "messaging" {
   resource_group_name = azurerm_resource_group.main.name
   tags                = local.tags
   key_vault_id        = module.security.key_vault_id
+  redis_sku           = var.redis_sku
+  redis_capacity      = var.redis_capacity
 }
 
 module "gitops" {
