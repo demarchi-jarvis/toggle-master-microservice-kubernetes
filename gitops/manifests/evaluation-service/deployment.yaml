@@ -1,6 +1,9 @@
 # ============================================================
 # GitOps manifest — evaluation-service (hot path)
 # HPA: min=2, max=10 @ 70% CPU
+# Gerenciado pelo ArgoCD. Não editar manualmente.
+# A tag da imagem é atualizada automaticamente pelo CI (ci.yml).
+# Secrets e namespaces criados pelo Terraform (terraform/kubernetes.tf).
 # ============================================================
 apiVersion: apps/v1
 kind: Deployment
@@ -19,11 +22,10 @@ spec:
     metadata:
       labels:
         app: evaluation-service
-        azure.workload.identity/use: "true"
     spec:
-      serviceAccountName: evaluation-service-sa
       containers:
         - name: evaluation-service
+          # CI atualiza esta linha automaticamente
           image: acrtogglemasterprod.azurecr.io/evaluation-service:latest
           ports:
             - containerPort: 8004
@@ -51,7 +53,7 @@ spec:
                   key: appinsights-connection-string
           envFrom:
             - secretRef:
-                name: evaluation-kv-secrets  # Redis URL, Service Bus conn, API Key via Key Vault CSI
+                name: evaluation-kv-secrets
           resources:
             requests: { cpu: 100m, memory: 64Mi }
             limits:   { cpu: 500m, memory: 256Mi }
@@ -63,17 +65,6 @@ spec:
             httpGet: { path: /health, port: 8004 }
             initialDelaySeconds: 10
             periodSeconds: 15
-          volumeMounts:
-            - name: secrets-store
-              mountPath: /mnt/secrets-store
-              readOnly: true
-      volumes:
-        - name: secrets-store
-          csi:
-            driver: secrets-store.csi.k8s.io
-            readOnly: true
-            volumeAttributes:
-              secretProviderClass: evaluation-kv-provider
 ---
 apiVersion: v1
 kind: Service
@@ -107,11 +98,3 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: evaluation-service-sa
-  namespace: togglemaster-evaluation
-  annotations:
-    azure.workload.identity/client-id: "REPLACE_WITH_MANAGED_IDENTITY_CLIENT_ID"

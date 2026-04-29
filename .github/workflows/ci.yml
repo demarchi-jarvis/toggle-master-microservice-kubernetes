@@ -62,7 +62,7 @@ jobs:
       - name: Test (Go)
         if: matrix.lang == 'go'
         working-directory: ${{ matrix.service }}
-        run: go test ./... -v -race -coverprofile=coverage.out || true
+        run: go test ./... -v -race -coverprofile=coverage.out
 
       # --- Python services ---
       - name: Set up Python
@@ -131,7 +131,7 @@ jobs:
       - name: pylint (Python)
         if: matrix.lang == 'python'
         working-directory: ${{ matrix.service }}
-        run: pylint **/*.py --fail-under=6.0 --disable=C0114,C0115,C0116 || true
+        run: pylint *.py --fail-under=6.0 --disable=C0114,C0115,C0116
 
   # ============================================================
   # Job 3: SAST + SCA (Security Scan)

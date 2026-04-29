@@ -1,3 +1,10 @@
+# ============================================================
+# GitOps manifest — analytics-service
+# HPA: min=2, max=10 @ 70% CPU
+# Gerenciado pelo ArgoCD. Não editar manualmente.
+# A tag da imagem é atualizada automaticamente pelo CI (ci.yml).
+# Secrets e namespaces criados pelo Terraform (terraform/kubernetes.tf).
+# ============================================================
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,11 +22,10 @@ spec:
     metadata:
       labels:
         app: analytics-service
-        azure.workload.identity/use: "true"
     spec:
-      serviceAccountName: analytics-service-sa
       containers:
         - name: analytics-service
+          # CI atualiza esta linha automaticamente
           image: acrtogglemasterprod.azurecr.io/analytics-service:latest
           ports:
             - containerPort: 8005
@@ -55,17 +61,6 @@ spec:
             httpGet: { path: /health, port: 8005 }
             initialDelaySeconds: 10
             periodSeconds: 15
-          volumeMounts:
-            - name: secrets-store
-              mountPath: /mnt/secrets-store
-              readOnly: true
-      volumes:
-        - name: secrets-store
-          csi:
-            driver: secrets-store.csi.k8s.io
-            readOnly: true
-            volumeAttributes:
-              secretProviderClass: analytics-kv-provider
 ---
 apiVersion: v1
 kind: Service
@@ -99,11 +94,3 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: analytics-service-sa
-  namespace: togglemaster-analytics
-  annotations:
-    azure.workload.identity/client-id: "REPLACE_WITH_MANAGED_IDENTITY_CLIENT_ID"

@@ -2,6 +2,7 @@
 # GitOps manifest — auth-service
 # Gerenciado pelo ArgoCD. Não editar manualmente.
 # A tag da imagem é atualizada automaticamente pelo CI (ci.yml).
+# Secrets e namespaces criados pelo Terraform (terraform/kubernetes.tf).
 # ============================================================
 apiVersion: apps/v1
 kind: Deployment
@@ -20,9 +21,7 @@ spec:
     metadata:
       labels:
         app: auth-service
-        azure.workload.identity/use: "true"  # Fase 3: Workload Identity
     spec:
-      serviceAccountName: auth-service-sa  # SA federada com Managed Identity
       containers:
         - name: auth-service
           # CI atualiza esta linha automaticamente
@@ -37,10 +36,9 @@ spec:
                 secretKeyRef:
                   name: monitoring-secrets
                   key: appinsights-connection-string
-          # Secrets via Key Vault CSI Driver (sem GitHub Secrets inline)
           envFrom:
             - secretRef:
-                name: auth-kv-secrets  # populado pelo SecretProviderClass
+                name: auth-kv-secrets
           resources:
             requests: { cpu: 100m, memory: 64Mi }
             limits:   { cpu: 250m, memory: 128Mi }
@@ -52,18 +50,6 @@ spec:
             httpGet: { path: /health, port: 8001 }
             initialDelaySeconds: 10
             periodSeconds: 15
-          # Volume para CSI Secret Store
-          volumeMounts:
-            - name: secrets-store
-              mountPath: /mnt/secrets-store
-              readOnly: true
-      volumes:
-        - name: secrets-store
-          csi:
-            driver: secrets-store.csi.k8s.io
-            readOnly: true
-            volumeAttributes:
-              secretProviderClass: auth-kv-provider
 ---
 apiVersion: v1
 kind: Service
@@ -77,12 +63,3 @@ spec:
     - port: 8001
       targetPort: 8001
   type: ClusterIP
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: auth-service-sa
-  namespace: togglemaster-auth
-  annotations:
-    # Fase 3: Workload Identity — client-id preenchido pelo Terraform output
-    azure.workload.identity/client-id: "REPLACE_WITH_MANAGED_IDENTITY_CLIENT_ID"

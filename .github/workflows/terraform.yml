@@ -3,7 +3,7 @@ name: Terraform — IaC Pipeline
 # ============================================================
 # Fase 3: Pipeline de Infraestrutura como Código
 # PR: fmt + validate + tfsec + plan
-# Push main: apply (com aprovação manual via environment)
+# Push main: apply Stage 1 (infra) → Stage 2 (ArgoCD) → bootstrap apps
 # ============================================================
 
 on:
@@ -40,7 +40,6 @@ jobs:
       - name: Terraform Format Check
         working-directory: terraform
         run: terraform fmt -check -recursive
-        # Falha se houver arquivos não formatados
 
       - name: Terraform Init (sem backend — só validação)
         working-directory: terraform
@@ -50,22 +49,20 @@ jobs:
         working-directory: terraform
         run: terraform validate
 
-      # tfsec: SAST para Terraform — detecta misconfigs de segurança
       - name: Run tfsec (IaC Security Scan)
         uses: aquasecurity/tfsec-action@v1.0.3
         with:
           working_directory: terraform
           format: default
-          soft_fail: false  # Falha em HIGH/CRITICAL
+          soft_fail: false
 
-      # Trivy config: scan de misconfiguração IaC (complementar ao tfsec)
       - name: Trivy IaC Scan
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: config
           scan-ref: terraform
           format: table
-          exit-code: "0"  # Informativo apenas
+          exit-code: "0"
           severity: HIGH,CRITICAL
 
   # ============================================================
@@ -123,7 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: validate
     if: (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && github.event_name == 'push'
-    environment: production  # Configure em Settings → Environments → production → Required reviewers
+    environment: production
 
     steps:
       - uses: actions/checkout@v4
@@ -137,9 +134,10 @@ jobs:
         working-directory: terraform
         run: terraform init
 
-      # Estágio 1: provisiona toda infraestrutura Azure (AKS, DBs, Redis, etc.)
-      # O provider Helm precisa do AKS existir — por isso dois estágios.
-      - name: Terraform Apply — Stage 1 (infraestrutura sem ArgoCD)
+      # Stage 1: provisiona toda a infra Azure + recursos K8s base
+      # (AKS, DBs, Redis, Service Bus, Cosmos DB, Key Vault, Namespaces, Secrets, ConfigMaps)
+      # O provider Helm/Kubernetes precisa do AKS existir — por isso dois estágios.
+      - name: Terraform Apply — Stage 1 (infra + K8s base)
         working-directory: terraform
         run: |
           terraform apply -auto-approve \
@@ -155,7 +153,27 @@ jobs:
             -var="master_key=${{ secrets.MASTER_KEY }}" \
             -var="service_api_key=${{ secrets.SERVICE_API_KEY }}"
 
-      # Estágio 2: instala ArgoCD via Helm (agora que o AKS existe)
+      # Stage 1b: cria recursos Kubernetes (namespaces, secrets, configmaps)
+      # Separado porque depende do AKS criado no Stage 1
+      - name: Terraform Apply — Stage 1b (Kubernetes resources)
+        working-directory: terraform
+        run: |
+          terraform apply -auto-approve \
+            -target=kubernetes_namespace.togglemaster \
+            -target=kubernetes_secret.monitoring      \
+            -target=kubernetes_secret.auth_kv         \
+            -target=kubernetes_secret.flag_kv         \
+            -target=kubernetes_secret.targeting_kv    \
+            -target=kubernetes_secret.evaluation_kv   \
+            -target=kubernetes_secret.analytics_kv    \
+            -target=kubernetes_config_map.evaluation_app_config \
+            -target=kubernetes_config_map.analytics_app_config  \
+            -var="subscription_id=${{ secrets.ARM_SUBSCRIPTION_ID }}" \
+            -var="postgres_admin_password=${{ secrets.POSTGRES_ADMIN_PASSWORD }}" \
+            -var="master_key=${{ secrets.MASTER_KEY }}" \
+            -var="service_api_key=${{ secrets.SERVICE_API_KEY }}"
+
+      # Stage 2: instala ArgoCD via Helm (agora que o AKS existe)
       - name: Terraform Apply — Stage 2 (ArgoCD via Helm)
         working-directory: terraform
         run: |
@@ -164,3 +182,27 @@ jobs:
             -var="postgres_admin_password=${{ secrets.POSTGRES_ADMIN_PASSWORD }}" \
             -var="master_key=${{ secrets.MASTER_KEY }}" \
             -var="service_api_key=${{ secrets.SERVICE_API_KEY }}"
+
+      # Bootstrap GitOps: aplica os ArgoCD Application CRDs
+      # (feito via kubectl pois os CRDs do ArgoCD só existem após o Stage 2)
+      - name: Azure CLI login
+        run: |
+          az login --service-principal \
+            -u "$ARM_CLIENT_ID" \
+            -p "$ARM_CLIENT_SECRET" \
+            --tenant "$ARM_TENANT_ID"
+
+      - name: Configure kubectl
+        run: |
+          az aks get-credentials \
+            --resource-group rg-togglemaster-prod \
+            --name aks-togglemaster-prod \
+            --overwrite-existing
+
+      - name: Wait for ArgoCD to be ready
+        run: |
+          kubectl wait --for=condition=available deployment/argocd-server \
+            -n argocd --timeout=300s
+
+      - name: Bootstrap ArgoCD Applications
+        run: kubectl apply -f gitops/apps/

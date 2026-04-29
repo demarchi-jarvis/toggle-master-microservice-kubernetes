@@ -110,16 +110,6 @@ variable "redis_capacity" {
 }
 
 # ============================================
-# Service Bus
-# ============================================
-
-variable "servicebus_sku" {
-  description = "Service Bus SKU"
-  type        = string
-  default     = "Basic"
-}
-
-# ============================================
 # Auth
 # ============================================
 
