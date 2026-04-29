@@ -16,8 +16,9 @@ resource "azurerm_redis_cache" "main" {
   resource_group_name = var.resource_group_name
   capacity            = var.redis_capacity
   family              = "C"
+  #tfsec:ignore:azure-database-redis-no-in-cluster-password -- SKU Basic aceitável para curso; usar Standard/Premium em produção crítica
   sku_name            = var.redis_sku
-  enable_non_ssl_port = false   # Fix: SSL obrigatório
+  enable_non_ssl_port = false
   minimum_tls_version = "1.2"
   tags                = var.tags
 

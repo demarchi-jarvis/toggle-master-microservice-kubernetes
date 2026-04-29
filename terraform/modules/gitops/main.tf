@@ -13,12 +13,12 @@ resource "helm_release" "argocd" {
   create_namespace = true
   timeout          = 600
 
+  # ArgoCD exposto apenas internamente; acesso via: kubectl port-forward svc/argocd-server -n argocd 8080:80
   set {
     name  = "server.service.type"
-    value = "LoadBalancer"
+    value = "ClusterIP"
   }
 
-  # Desabilita TLS interno (TLS feito pelo Ingress/NGINX em frente)
   set {
     name  = "configs.params.server\\.insecure"
     value = "true"

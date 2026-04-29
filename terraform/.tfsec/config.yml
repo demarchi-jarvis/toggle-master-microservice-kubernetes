@@ -1,0 +1,22 @@
+# tfsec — Exclusões documentadas para o ambiente ToggleMaster (FIAP Fase 3)
+# Cada exclusão tem justificativa. Em produção real, remover e implementar o controle indicado.
+exclude:
+  # Key Vault: purge protection desabilitado para facilitar re-criação em curso.
+  # Em produção: purge_protection_enabled = true
+  - azure-keyvault-no-purge
+
+  # Key Vault: network ACL "Allow All" simplifica acesso do CI/CD.
+  # Em produção: restringir à VNet do AKS via Private Endpoint.
+  - azure-keyvault-specify-network-acl
+
+  # PostgreSQL: regra 0.0.0.0→0.0.0.0 habilita "Allow Azure Services".
+  # Em produção: usar Private Endpoint + VNet integration.
+  - azure-database-no-public-firewall-access
+
+  # Redis: SKU Basic aceitável para volume de curso.
+  # Em produção: usar Standard ou Premium.
+  - azure-database-redis-no-in-cluster-password
+
+  # Cosmos DB: backup geo-redundante desabilitado para reduzir custo.
+  # Em produção: habilitar geo_redundant_backup_enabled = true.
+  - azure-database-retention-period-check

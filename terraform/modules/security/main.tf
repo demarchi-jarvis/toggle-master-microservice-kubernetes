@@ -9,18 +9,19 @@
 # --------------------------------------------------------
 
 resource "azurerm_key_vault" "main" {
-  name                        = "kv-${var.prefix}"
-  location                    = var.location
-  resource_group_name         = var.resource_group_name
-  tenant_id                   = var.tenant_id
-  sku_name                    = "standard"
-  soft_delete_retention_days  = 7
-  purge_protection_enabled    = false # true em produção real
-  enable_rbac_authorization   = false # usando access policies para compatibilidade com CSI driver
+  name                       = "kv-${var.prefix}"
+  location                   = var.location
+  resource_group_name        = var.resource_group_name
+  tenant_id                  = var.tenant_id
+  sku_name                   = "standard"
+  soft_delete_retention_days = 7
+  #tfsec:ignore:azure-keyvault-no-purge -- desabilitado para permitir re-criação sem espera em ambiente de curso
+  purge_protection_enabled  = false
+  enable_rbac_authorization = false
 
-  # Acesso de rede: permite AKS e serviços Azure (Key Vault CSI driver)
   network_acls {
-    default_action = "Allow" # Restringir à VNet em produção avançada
+    #tfsec:ignore:azure-keyvault-specify-network-acl -- restringir à VNet em deploy avançado com Private Endpoints
+    default_action = "Allow"
     bypass         = "AzureServices"
   }
 

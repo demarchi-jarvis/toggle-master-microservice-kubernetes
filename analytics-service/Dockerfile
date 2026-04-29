@@ -16,4 +16,4 @@ COPY . .
 
 EXPOSE 8005
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8005", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8005", "--workers", "1", "app:app"]

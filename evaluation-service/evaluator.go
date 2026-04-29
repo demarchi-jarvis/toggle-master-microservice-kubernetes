@@ -82,7 +82,10 @@ func (a *App) fetchFromServices(flagName string) (*CombinedFlagInfo, error) {
 // [Fix C] ServiceAPIKey lido do App struct — nunca mais os.Getenv por request
 func (a *App) fetchFlag(flagName string) (*Flag, error) {
 	url := fmt.Sprintf("%s/flags/%s", a.FlagServiceURL, flagName)
-	req, _ := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao criar request para flag-service: %w", err)
+	}
 	req.Header.Set("Authorization", "Bearer "+a.ServiceAPIKey)
 
 	resp, err := a.HttpClient.Do(req)
@@ -98,8 +101,10 @@ func (a *App) fetchFlag(flagName string) (*Flag, error) {
 		return nil, fmt.Errorf("flag-service retornou status %d", resp.StatusCode)
 	}
 
-	// [Fix A] io.ReadAll substitui ioutil.ReadAll (depreciado desde Go 1.16)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao ler resposta do flag-service: %w", err)
+	}
 	var flag Flag
 	if err := json.Unmarshal(body, &flag); err != nil {
 		return nil, fmt.Errorf("erro ao desserializar resposta do flag-service: %w", err)
@@ -109,8 +114,11 @@ func (a *App) fetchFlag(flagName string) (*Flag, error) {
 
 func (a *App) fetchRule(flagName string) (*TargetingRule, error) {
 	url := fmt.Sprintf("%s/rules/%s", a.TargetingServiceURL, flagName)
-	req, _ := http.NewRequest("GET", url, nil)
-	req.Header.Set("Authorization", "Bearer "+a.ServiceAPIKey) // [Fix C]
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao criar request para targeting-service: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+a.ServiceAPIKey)
 
 	resp, err := a.HttpClient.Do(req)
 	if err != nil {
@@ -125,8 +133,10 @@ func (a *App) fetchRule(flagName string) (*TargetingRule, error) {
 		return nil, fmt.Errorf("targeting-service retornou status %d", resp.StatusCode)
 	}
 
-	// [Fix A] io.ReadAll
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao ler resposta do targeting-service: %w", err)
+	}
 	var rule TargetingRule
 	if err := json.Unmarshal(body, &rule); err != nil {
 		return nil, fmt.Errorf("erro ao desserializar resposta do targeting-service: %w", err)
@@ -172,7 +182,7 @@ func (a *App) runEvaluationLogic(info *CombinedFlagInfo, userID string) bool {
 }
 
 func getDeterministicBucket(input string) int {
-	hasher := sha1.New()
+	hasher := sha1.New() // #nosec G401 -- SHA-1 para bucketing determinístico, sem uso criptográfico
 	hasher.Write([]byte(input))
 	hash := hasher.Sum(nil)
 	val := binary.BigEndian.Uint32(hash[:4])

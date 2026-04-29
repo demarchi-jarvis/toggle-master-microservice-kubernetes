@@ -42,12 +42,14 @@ resource "azurerm_postgresql_flexible_server_database" "dbs" {
   collation = "en_US.utf8"
 }
 
-# Firewall: permite apenas Azure Services (restringir à VNet em produção avançada)
+# Firewall: regra especial 0.0.0.0→0.0.0.0 habilita "Allow Azure Services" no portal.
+# Em produção avançada, substituir por Private Endpoints + VNet integration.
+#tfsec:ignore:azure-database-no-public-firewall-access
 resource "azurerm_postgresql_flexible_server_firewall_rule" "azure_services" {
   for_each         = local.instances
   name             = "AllowAzureServices"
   server_id        = azurerm_postgresql_flexible_server.instances[each.key].id
-  start_ip_address = "0.0.0.0"
+  start_ip_address = "0.0.0.0" #tfsec:ignore:azure-database-no-public-firewall-access
   end_ip_address   = "0.0.0.0"
 }
 
