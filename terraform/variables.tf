@@ -134,5 +134,5 @@ variable "service_api_key" {
 variable "github_repo_url" {
   description = "GitHub repository URL monitored by ArgoCD"
   type        = string
-  default     = "https://github.com/DemarchiWorking/toggle-master-microservice-kubernetes"
+  default     = "https://github.com/demarchi-jarvis/toggle-master-microservice-kubernetes"
 }

@@ -8,7 +8,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/DemarchiWorking/toggle-master-microservice-kubernetes
+    repoURL: https://github.com/demarchi-jarvis/toggle-master-microservice-kubernetes
     targetRevision: HEAD
     path: gitops/manifests/evaluation-service
   destination:
