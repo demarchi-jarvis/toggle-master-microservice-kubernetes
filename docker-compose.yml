@@ -55,9 +55,9 @@ services:
       timeout: 5s
       retries: 5
 
-  # LocalStack for SQS + DynamoDB
+  # LocalStack for SQS + DynamoDB (community — sem licença necessária)
   localstack:
-    image: localstack/localstack:latest
+    image: localstack/localstack:3
     environment:
       SERVICES: sqs,dynamodb
       DEFAULT_REGION: us-east-1
@@ -66,12 +66,15 @@ services:
       - "4566:4566"
     volumes:
       - localstack-data:/var/lib/localstack
-      - ./localstack/init-resources.sh:/etc/localstack/init/ready.d/init-resources.sh
+      # LocalStack v3: scripts em /etc/localstack/init/ready.d/ precisam de permissão +x
+      - ./localstack/init-resources.sh:/etc/localstack/init/ready.d/01-init-resources.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:4566/_localstack/health || exit 1"]
+      # Aguarda a fila existir antes de declarar healthy (garante init completo)
+      test: ["CMD-SHELL", "awslocal sqs get-queue-url --queue-name evaluation-events 2>/dev/null || exit 1"]
       interval: 10s
-      timeout: 5s
-      retries: 5
+      timeout: 10s
+      retries: 15
+      start_period: 20s
 
   # ============================================
   # MICROSERVICES

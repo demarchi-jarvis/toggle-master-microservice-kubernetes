@@ -20,10 +20,13 @@ type TargetingRule struct {
 	Rules      Rule   `json:"rules"` // O objeto JSONB
 }
 
-// Rule é o objeto JSONB aninhado
+// Rule é o objeto JSONB aninhado.
+// PERCENTAGE usa "value": 50; USER_LIST usa "values": ["a","b"] (plural, legado).
+// O evaluator lê Values primeiro, recai em Value para compatibilidade.
 type Rule struct {
-	Type  string      `json:"type"`  // ex: "PERCENTAGE"
-	Value interface{} `json:"value"` // ex: 50
+	Type   string      `json:"type"`             // "PERCENTAGE" | "USER_LIST"
+	Value  interface{} `json:"value,omitempty"`  // PERCENTAGE: número; USER_LIST: lista (alternativo)
+	Values interface{} `json:"values,omitempty"` // USER_LIST: lista (canônico)
 }
 
 // CombinedFlagInfo é a estrutura que salvamos no cache

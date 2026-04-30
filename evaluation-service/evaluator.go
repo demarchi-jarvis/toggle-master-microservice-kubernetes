@@ -166,7 +166,12 @@ func (a *App) runEvaluationLogic(info *CombinedFlagInfo, userID string) bool {
 		return float64(userBucket) < percentage
 
 	case "USER_LIST":
-		values, ok := rule.Value.([]interface{})
+		// Suporta "values" (plural, formato canônico) e "value" (singular, alternativo)
+		raw := rule.Values
+		if raw == nil {
+			raw = rule.Value
+		}
+		values, ok := raw.([]interface{})
 		if !ok {
 			return false
 		}
