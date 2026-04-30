@@ -31,6 +31,69 @@
 
 ---
 
+## Problemas Encontrados e Corrigidos
+
+> Esta seção documenta todos os problemas identificados durante a evolução da Fase 2 → Fase 3 e na validação local completa. Todos os itens abaixo **já estão corrigidos** no código atual do repositório.
+
+### Bloqueadores de CI/CD (pipeline falharia sem as correções)
+
+| ID | Arquivo | Problema | Causa Raiz | Correção Aplicada |
+|----|---------|----------|------------|-------------------|
+| **B1** | `evaluation-service/evaluator.go` | `gosec` reportava **G401 HIGH** em `sha1.New()` | Uso de SHA-1 interpretado como criptográfico | Adicionado `// #nosec G401` com comentário justificando uso não-criptográfico (bucketing determinístico) |
+| **B2** | `evaluation-service/evaluator.go` | `golangci-lint errcheck` — 4 erros descartados com `_` | `req, _ := http.NewRequest(...)` e `body, _ := io.ReadAll(...)` silenciam falhas reais | Todos os 4 retornos de erro agora são tratados explicitamente com `return nil, fmt.Errorf(...)` |
+| **B3** | `terraform/.tfsec/config.yml` (novo) | `tfsec` com `soft_fail: false` bloqueava o pipeline em 5 regras | Regras legítimas de segurança que não se aplicam ao ambiente de curso | Criado arquivo de exclusões globais documentadas + comentários `#tfsec:ignore:` inline nas linhas específicas |
+| **B4** | `.github/workflows/ci.yml` | `pylint` falhava no analytics-service | Imports dentro de funções (`C0415`) e redefinição de nome (`W0621`) — padrão válido no Flask/boto3 | Adicionados `C0415,W0621` ao `--disable` do pylint |
+
+### Problemas de Infraestrutura Local (Docker Compose não subia)
+
+| ID | Arquivo | Problema | Causa Raiz | Correção Aplicada |
+|----|---------|----------|------------|-------------------|
+| **I1** | `docker-compose.yml` | LocalStack saía com `exit code 55 — License activation failed` | Imagem `localstack/localstack:latest` passou a exigir licença Pro | Alterado para `localstack/localstack:3` (versão community estável e reproduzível) |
+| **I2** | `docker-compose.yml` | LocalStack declarado `healthy` antes de criar fila/tabela | Healthcheck fazia apenas `ping` na porta 4566 — não verificava se os recursos existiam | Healthcheck alterado para `awslocal sqs get-queue-url --queue-name evaluation-events` — valida que o init script rodou até o fim |
+| **I3** | `localstack/init-resources.sh` | Script de init não executava dentro do container LocalStack | Arquivo sem permissão de execução (`-rw-r--r--` em vez de `-rwxr-xr-x`) | Permissão `+x` restaurada via `git update-index --chmod=+x` |
+| **I4** | `analytics-service/Dockerfile` | analytics-service em produção lançava múltiplas threads de consumer concorrentes | Gunicorn com múltiplos workers (`--workers 4`) faz fork dos processos — o thread daemon SQS/Service Bus não sobrevive ao fork | Fixado para `--workers 1`; o worker é um thread dentro do mesmo processo Gunicorn |
+
+### Bugs Lógicos (comportamento incorreto silencioso)
+
+| ID | Arquivo | Problema | Causa Raiz | Correção Aplicada |
+|----|---------|----------|------------|-------------------|
+| **L1** | `evaluation-service/types.go` + `evaluator.go` | Regras `USER_LIST` **sempre retornavam `false`** | targeting-service grava `"values": [...]` (plural) no JSONB; a struct `Rule` só tinha `Value interface{}` (singular) — campo nunca populado | Adicionado `Values interface{} json:"values,omitempty"` à struct; evaluator verifica `rule.Values` primeiro, com fallback em `rule.Value` |
+| **L2** | `load-test/k6-load-test.js` | Load test criava regra de targeting com **schema inválido** | Payload usava `{percentage: 100, conditions: []}` — formato não reconhecido pelo targeting-service | Corrigido para `{type: "PERCENTAGE", value: 100}` — formato canônico da API |
+| **L3** | `evaluation-service/evaluator.go` | Risco de **hash collision** no bucketing de usuários | `getDeterministicBucket(userID + flagName)` sem separador — `userID="ab"` + `flagName="c"` colidia com `userID="a"` + `flagName="bc"` | Separador `\|` adicionado: `getDeterministicBucket(userID + "\|" + flagName)` |
+
+### Gaps de GitOps (recursos K8s nunca chegavam ao cluster em produção)
+
+| ID | Arquivo | Problema | Causa Raiz | Correção Aplicada |
+|----|---------|----------|------------|-------------------|
+| **G1** | `gitops/manifests/*/network-policy.yaml` (5 novos) | NetworkPolicies **nunca eram aplicadas** ao AKS | Os arquivos existiam em `k8s/*/network-policy.yaml` mas essa pasta não é monitorada pelo ArgoCD | Copiados para `gitops/manifests/*/network-policy.yaml` — ArgoCD agora gerencia e sincroniza automaticamente |
+| **G2** | `terraform/modules/gitops/main.tf` | **UI do ArgoCD exposta publicamente** na internet | `server.service.type = "LoadBalancer"` criava um IP público para o painel admin | Alterado para `"ClusterIP"` — acesso apenas via `kubectl port-forward` |
+
+### Correções de Segurança (não bloqueavam mas eram vulnerabilidades reais)
+
+| ID | Arquivo | Problema | Correção |
+|----|---------|----------|---------|
+| **S1** | `terraform/modules/messaging/main.tf` | Service Bus SKU **Basic** não suporta dead-letter queue | Alterado para `sku = "Standard"` — suporta dead-letter, sessions, lock configurável |
+| **S2** | `terraform/modules/registry/main.tf` | ACR com `admin_enabled = true` — credencial estática com acesso total | Alterado para `admin_enabled = false` — AKS usa Managed Identity (AcrPull) passwordless |
+| **S3** | `terraform/modules/messaging/main.tf` | Redis com `enable_non_ssl_port = true` — tráfego em texto claro | Alterado para `enable_non_ssl_port = false`, `minimum_tls_version = "1.2"`, porta 6380 (SSL) |
+
+---
+
+### Lições Aprendidas da Evolução Fase 2 → Fase 3
+
+1. **LocalStack `latest` não é reproduzível** — sempre pinar uma versão específica (ex.: `:3`). A imagem `latest` mudou de community para Pro sem aviso, quebrando todos os ambientes locais.
+
+2. **`errcheck` no golangci-lint é rigoroso** — qualquer `_, err` onde `err` pode ser não-nulo falha o CI. Go exige tratamento explícito de todos os erros.
+
+3. **Separador em chaves compostas evita colisões** — ao concatenar campos para gerar uma chave de hash, sempre usar um caractere que não pode aparecer nos valores (ex.: `|`).
+
+4. **GitOps requer que os manifestos estejam na pasta monitorada** — arquivos em `k8s/` são referência, mas o que o cluster recebe é o que está em `gitops/manifests/`. Qualquer recurso fora dessa pasta não existe para o ArgoCD.
+
+5. **Gunicorn `--workers N` + threads daemon não se misturam** — o fork do Gunicorn mata threads criadas antes do `worker_exit`. Para serviços com workers de fila em thread, usar `--workers 1`.
+
+6. **Consistência de schema entre serviços** — o targeting-service e o evaluation-service definiram de forma independente o schema do campo `rules`. A inconsistência (`value` vs `values`) só foi descoberta em teste E2E — não em unit tests, que usavam dados mockados.
+
+---
+
 ## 1. Pré-requisitos
 
 ### Ferramentas (instale antes de começar)
