@@ -83,8 +83,8 @@ export function setup() {
     flag_name: 'load-test-flag',
     is_enabled: true,
     rules: {
-      percentage: 100,
-      conditions: [],
+      type: 'PERCENTAGE',
+      value: 100,
     },
   });
   const ruleRes = http.post(`${BASE_URL}/targeting/rules`, rulePayload, { headers });
