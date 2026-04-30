@@ -84,7 +84,7 @@ resource "azurerm_cosmosdb_account" "main" {
 }
 
 resource "azurerm_cosmosdb_table" "evaluation_events" {
-  name                = "EvaluationEvents"
+  name                = "ToggleMasterAnalytics"
   resource_group_name = var.resource_group_name
   account_name        = azurerm_cosmosdb_account.main.name
 

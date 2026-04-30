@@ -6,4 +6,4 @@ metadata:
 data:
   cloud-provider: "azure"
   servicebus-queue-name: "evaluation-events"
-  cosmosdb-table-name: "EvaluationEvents"
+  cosmosdb-table-name: "ToggleMasterAnalytics"
